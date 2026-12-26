@@ -1,0 +1,199 @@
+"""Telegram side of the bot: who may use it, cards and buttons."""
+
+import logging
+import shutil
+from contextlib import suppress
+from typing import Any
+
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from sqlalchemy import Engine
+from telegram import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
+from telegram.constants import MessageLimit
+from telegram.error import BadRequest
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from expense_bot.agent import Conversation, Turn, build_model
+from expense_bot.cards import render_card
+from expense_bot.config import Settings, Texts, load_texts
+from expense_bot.db import make_engine
+from expense_bot.tools import ChatContext
+
+logger = logging.getLogger(__name__)
+
+message_filter = filters.UpdateType.MESSAGE & filters.TEXT
+SAVE = "s"
+CANCEL = "c"
+
+
+def chat_context(settings: Settings, chat_id: int, user_id: int) -> ChatContext | None:
+    """Decide whether a message is accepted, and what it can do.
+
+    Parameters
+    ----------
+    settings : Settings
+        Gives the group and the two people.
+    chat_id : int
+        Where the message or tap comes from.
+    user_id : int
+        Who sent it.
+
+    Returns
+    -------
+    ChatContext or None
+        None for anyone else and for any other chat.
+    """
+    names = {person.id: person.name for person in (settings.people.a, settings.people.b)}
+    if user_id not in names:
+        return None
+    if chat_id == settings.telegram.group_id:
+        return ChatContext("shared", names[user_id])
+    # A private chat has the same id as the person.
+    return ChatContext("personal", names[user_id]) if chat_id == user_id else None
+
+
+class Bot:
+    """Telegram handlers.
+
+    Parameters
+    ----------
+    engine : Engine
+        The expenses database, used to draw cards.
+    settings : Settings
+        Gives access rules and limits.
+    texts : Texts
+        Everything shown that the model does not write.
+    conversation : Conversation
+        The agent.
+    """
+
+    def __init__(
+        self, engine: Engine, settings: Settings, texts: Texts, conversation: Conversation
+    ) -> None:
+        self._engine = engine
+        self._settings = settings
+        self._texts = texts
+        self._conversation = conversation
+        self._sent: dict[str, Message] = {}  # open cards, to mark them when superseded
+
+    async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        """Cancel open cards, then answer a new message."""
+        chat, ctx = self._accept(update)
+        message = update.effective_message
+        if chat is None or ctx is None or message is None or not message.text:
+            return
+        limit = self._settings.limits.max_message_chars
+        if len(message.text) > limit:
+            await chat.send_message(self._texts.too_long.format(max=limit))
+            return
+        for card in await self._conversation.cancel_open(chat.id, ctx):
+            if sent := self._sent.pop(card.id, None):
+                with suppress(BadRequest):
+                    await sent.edit_text(f"{sent.text}\n\n{self._texts.cancelled}")
+        await self._show(chat, ctx, await self._conversation.send(chat.id, ctx, message.text))
+
+    async def on_tap(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
+        """Save or cancel a card."""
+        chat, ctx = self._accept(update)
+        query = update.callback_query
+        if chat is None or ctx is None or query is None or not query.data:
+            return
+        action, card_id = query.data.split(":", 1)
+        result = await self._conversation.decide(chat.id, ctx, card_id, approve=action == SAVE)
+        self._sent.pop(card_id, None)
+        # Telegram refuses answers to old taps and edits that change nothing.
+        if result is None:
+            with suppress(BadRequest):
+                await query.answer(self._texts.already_decided)
+            with suppress(BadRequest):
+                await query.edit_message_reply_markup(None)
+            return
+        outcome, turn = result
+        with suppress(BadRequest):
+            await query.answer()
+        mark = {
+            "saved": self._texts.saved,
+            "cancelled": self._texts.cancelled,
+            "failed": self._texts.not_saved,
+        }[outcome]
+        with suppress(BadRequest):
+            text = getattr(query.message, "text", None)
+            await query.edit_message_text(f"{text}\n\n{mark}" if text else mark)
+        await self._show(chat, ctx, turn)
+
+    async def on_error(self, update: object, context: Any) -> None:
+        """Log a failure, and tell the person when there is one."""
+        logger.error("Update failed", exc_info=context.error)
+        if update is None:
+            return
+        chat, ctx = self._accept(update)
+        if chat is not None and ctx is not None:
+            await chat.send_message(self._texts.error)
+
+    def _accept(self, update: Any) -> tuple[Chat | None, ChatContext | None]:
+        """Return the chat and its context, or None when access is refused."""
+        chat, user = update.effective_chat, update.effective_user
+        if chat is None or user is None:
+            return None, None
+        return chat, chat_context(self._settings, chat.id, user.id)
+
+    async def _show(self, chat: Chat, ctx: ChatContext, turn: Turn) -> None:
+        """Send the file, the answer and the new cards."""
+        if turn.report:
+            try:
+                with turn.report.open("rb") as file:
+                    await chat.send_document(file, filename=turn.report.name)
+            finally:
+                shutil.rmtree(turn.report.parent)
+        size = MessageLimit.MAX_TEXT_LENGTH
+        reply = turn.reply or ""
+        for start in range(0, len(reply), size):
+            await chat.send_message(reply[start : start + size])
+        for card in turn.cards:
+            text = render_card(self._engine, self._settings, self._texts, ctx, card)
+            buttons = [
+                InlineKeyboardButton(self._texts.save, callback_data=f"{SAVE}:{card.id}"),
+                InlineKeyboardButton(self._texts.cancel, callback_data=f"{CANCEL}:{card.id}"),
+            ]
+            self._sent[card.id] = await chat.send_message(
+                text, reply_markup=InlineKeyboardMarkup([buttons])
+            )
+
+
+def main() -> None:
+    """Run the bot until it is stopped."""
+    settings = Settings.from_env()
+    logging.basicConfig(
+        level=settings.app.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    for name in ("httpx", "httpcore"):  # their lower levels can log the bot token
+        logging.getLogger(name).setLevel(logging.WARNING)
+    texts = load_texts(settings.app.config_dir)
+    model = build_model(settings)
+    engine = make_engine(settings)
+    storage = AsyncSqliteSaver.from_conn_string(str(settings.app.conversations_db))
+
+    async def start(application: Application) -> None:
+        conversation = Conversation(engine, settings, texts, model, await storage.__aenter__())
+        await conversation.compact()
+        bot = Bot(engine, settings, texts, conversation)
+        application.add_handler(MessageHandler(message_filter, bot.on_message))
+        application.add_handler(CallbackQueryHandler(bot.on_tap))
+        application.add_error_handler(bot.on_error)
+        logger.info("Bot started")
+
+    async def stop(_: Application) -> None:
+        await storage.__aexit__(None, None, None)
+
+    token = settings.telegram.bot_token.get_secret_value()
+    application = Application.builder().token(token).post_init(start).post_shutdown(stop).build()
+    application.run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY])
+
+
+if __name__ == "__main__":
+    main()
