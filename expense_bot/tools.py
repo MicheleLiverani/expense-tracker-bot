@@ -315,6 +315,8 @@ def check_write(
         problems = [f"{'.'.join(map(str, e['loc'][:1]))}: {e['msg']}" for e in error.errors()]
         raise InvalidWrite("Invalid arguments. " + "; ".join(problems)) from error
 
+    if "description" in clean:
+        clean["description"] = " ".join(clean["description"].split())
     if "amount" in clean and not to_money(clean["amount"]):
         raise InvalidWrite("Invalid arguments. amount: too small")
     names = settings.people.names

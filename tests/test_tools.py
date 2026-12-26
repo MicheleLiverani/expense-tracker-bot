@@ -208,3 +208,8 @@ def test_check_edit_needs_a_change(check, add):
             check(GROUP, "edit_expense", expense_id=shared, **args)
     with pytest.raises(InvalidWrite, match="payer"):
         check(ANNA, "edit_expense", expense_id=personal, payer="Bruno")
+
+
+def test_check_keeps_description_on_one_line(check):
+    args = SHARED | {"description": " Euro\n\nspin "}
+    assert check(GROUP, "add_shared_expense", **args)["description"] == "Euro spin"
