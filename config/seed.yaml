@@ -1,0 +1,123 @@
+taxonomy:
+  # 1. ENTRATE (Nodi di partenza)
+  - category: Entrate (Lorde)
+    emoji: "💰"
+    share_factor: 1.0
+    expense_types:
+      - {name: Stipendio Base, emoji: "💵"}
+      - {name: Bonus e Premi, emoji: "🎁"}
+      - {name: Freelance e Side Hustle, emoji: "💻"}
+      - {name: Dividendi e Interessi, emoji: "🏦"}
+      - {name: Cedole, emoji: "🧾"}
+      - {name: Affitti Percepiti, emoji: "🏘️"}
+      - {name: Rimborsi Fiscali (es. 730), emoji: "💶"}
+      - {name: Regali e Cashback, emoji: "💸"}
+
+  # 2. TASSE E CONTRIBUTI (Trattenute prima del Netto)
+  - category: Tasse e Contributi
+    emoji: "🏛️"
+    share_factor: 1.0
+    expense_types:
+      - {name: Imposte sul Reddito (IRPEF/Addizionali), emoji: "🏛️"}
+      - {name: Contributi Previdenziali (INPS/Cassa), emoji: "👴"}
+      - {name: Ritenute d'Acconto, emoji: "📄"}
+
+  # 3. ABITAZIONE (Spese Fisse e Ricorrenti)
+  - category: Spese di Casa (Fisse)
+    emoji: "🏠"
+    share_factor: 0.6398
+    expense_types:
+      - {name: Affitto, emoji: "🏠"}
+      - {name: Bolletta Luce, emoji: "💡"}
+      - {name: Bolletta Acqua, emoji: "🚰"}
+      - {name: Bolletta Gas, emoji: "🔥"}
+      - {name: Bolletta Internet e Mobile, emoji: "📶"}
+      - {name: Condominio, emoji: "🏢"}
+      - {name: Tassa Rifiuti (TARI), emoji: "🗑️"}
+      - {name: Assicurazione Casa/Capofamiglia, emoji: "🛡️"}
+
+  # 4. ABITAZIONE (Spese Straordinarie e Logistica)
+  - category: Spese di Casa (Variabili Una Tantum)
+    emoji: "🛠️"
+    share_factor: 0.6398
+    expense_types:
+      - {name: Commissioni Agenzia, emoji: "🧾"}
+      - {name: Deposito Cauzionale, emoji: "💰"}
+      - {name: Arredamento ed Elettrodomestici, emoji: "🛋️"}
+      - {name: Trasloco e Logistica, emoji: "📦"}
+      - {name: Piccoli Lavori e Manutenzione Straordinaria, emoji: "🔧"}
+
+  # 5. SPESA E ALIMENTARI
+  - category: Spesa e Alimentari
+    emoji: "🛒"
+    share_factor: 0.6398
+    expense_types:
+      - {name: Supermercato, emoji: "🛒"}
+      - {name: Consegne a domicilio (Food Delivery), emoji: "🛵"}
+      - {name: Mercato locale, emoji: "🥬"}
+      - {name: Caffè e Snack fuori pasto, emoji: "☕"}
+
+  # 6. TRASPORTI E MOBILITÀ
+  - category: Trasporti e Mobilità
+    emoji: "🚗"
+    share_factor: 0.6398
+    expense_types:
+      - {name: Carburante, emoji: "⛽"}
+      - {name: Abbonamenti Mezzi Pubblici, emoji: "🚌"}
+      - {name: Taxi e Sharing, emoji: "🚕"}
+      - {name: Manutenzione e Riparazioni Veicolo, emoji: "🔧"}
+      - {name: Assicurazione Auto/Moto, emoji: "🛡️"}
+      - {name: Bollo Auto, emoji: "📄"}
+      - {name: Parcheggi e Pedaggi, emoji: "🅿️"}
+
+  # 7. TEMPO LIBERO E SVAGO (Discrezionali)
+  - category: Tempo Libero e Svago
+    emoji: "🎉"
+    share_factor: 0.5
+    expense_types:
+      - {name: Ristoranti e Bar, emoji: "🍽️"}
+      - {name: Cinema e Concerti, emoji: "🎬"}
+      - {name: Hobby, emoji: "🎨"}
+      - {name: Viaggi e Vacanze, emoji: "✈️"}
+      - {name: Abbonamenti Streaming (Netflix/Spotify), emoji: "📺"}
+      - {name: Regali e Donazioni, emoji: "🎁"}
+
+  # 8. CURA PERSONALE, SALUTE E FITNESS
+  - category: Cura Personale e Salute
+    emoji: "💊"
+    share_factor: 0.5
+    expense_types:
+      - {name: Visite Mediche e Farmacia, emoji: "💊"}
+      - {name: Dentista e Visite Specialistiche, emoji: "🦷"}
+      - {name: Abbigliamento e Shopping, emoji: "👕"}
+      - {name: Parrucchiere e Cosmetici, emoji: "💇"}
+      - {name: Palestra e Attività Fisica, emoji: "🏋️"}
+
+  # 9. DEBITI E FINANZIAMENTI
+  - category: Debiti e Finanziamenti
+    emoji: "💳"
+    share_factor: 0.5
+    expense_types:
+      - {name: Rate Finanziamenti Personali, emoji: "💳"}
+      - {name: Rimborsi Carte di Credito, emoji: "🧾"}
+      - {name: Prestiti Studenteschi, emoji: "🎓"}
+
+  # 10. RISPARMI E INVESTIMENTI
+  - category: Risparmi e Investimenti
+    emoji: "📈"
+    share_factor: 0.5
+    expense_types:
+      - {name: Fondo di Emergenza, emoji: "🆘"}
+      - {name: Investimenti (Azioni/ETF/Xeon), emoji: "📈"}
+      - {name: Previdenza Complementare (Fondo Pensione), emoji: "👴"}
+      - {name: Risparmio per Obiettivi Specifici, emoji: "🎯"}
+      - {name: Criptovalute, emoji: "🪙"}
+
+  # 11. VARIE E CUSCINETTO
+  - category: Varie e Cuscinetto
+    emoji: "🧩"
+    share_factor: 0.5
+    expense_types:
+      - {name: Spese Varie/Imprevisti, emoji: "🧩"}
+      - {name: Spese Non Categorizzate, emoji: "❓"}
+      - {name: Rimanenza non spesa (Surplus/Liquidità), emoji: "💧"}
