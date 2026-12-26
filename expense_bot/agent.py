@@ -3,7 +3,7 @@
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
@@ -57,7 +57,7 @@ def build_model(settings: Settings) -> BaseChatModel:
     options: dict[str, Any] = {"timeout": settings.limits.model_timeout_seconds * 1000}
     if settings.model.base_url:
         options["base_url"] = settings.model.base_url
-    return cast("BaseChatModel", init_chat_model(settings.model.name, **options))
+    return init_chat_model(settings.model.name, **options)
 
 
 class Conversation:
