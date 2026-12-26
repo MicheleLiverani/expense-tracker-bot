@@ -1,0 +1,65 @@
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from expense_bot.db import Expense
+from expense_bot.queries import run_query, schema
+
+
+def count(engine):
+    with Session(engine) as session:
+        return session.scalar(select(func.count()).select_from(Expense))
+
+
+def test_select(settings, add):
+    add()
+    result = run_query(settings, "SELECT description, amount FROM expenses")
+    assert result == "description | amount\nEurospin | 20"
+
+
+def test_no_rows(settings, engine):
+    assert run_query(settings, "SELECT id FROM expenses") == "No rows"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM expenses",
+        "UPDATE expenses SET amount = 1",
+        "DROP TABLE expenses",
+        "ATTACH '{conversations}' AS c",
+        "SELECT 1; SELECT 2",
+        "SELECT nothing FROM nowhere",
+        "",
+    ],
+)
+def test_writes_and_tricks_refused(settings, engine, add, sql):
+    add()
+    result = run_query(settings, sql.format(conversations=settings.conversations_db))
+    assert result.startswith("Error")
+    assert count(engine) == 1
+
+
+def test_row_cap(settings, add):
+    for _ in range(3):
+        add()
+    capped = settings.model_copy(update={"sql_max_rows": 2})
+    lines = run_query(capped, "SELECT id FROM expenses ORDER BY id").splitlines()
+    assert lines[:3] == ["id", "1", "2"]
+    assert "truncated" in lines[3]
+    exact = settings.model_copy(update={"sql_max_rows": 3})
+    assert "truncated" not in run_query(exact, "SELECT id FROM expenses")
+
+
+def test_timeout(settings, engine):
+    quick = settings.model_copy(update={"sql_timeout_seconds": 1})
+    endless = (
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT count(*) FROM n"
+    )
+    assert run_query(quick, endless).startswith("Error")
+
+
+def test_schema_lists_every_table():
+    statements = schema()
+    for table in ("categories", "subcategories", "expenses", "settlements"):
+        assert f"CREATE TABLE {table}" in statements
