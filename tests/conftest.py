@@ -1,3 +1,4 @@
+import shutil
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -12,23 +13,25 @@ from expense_bot.db import Expense, Person, Subcategory, init_db, make_engine
 CONFIG_DIR = Path(__file__).parent.parent / "config"
 
 
+REQUIRED = {
+    "TELEGRAM_BOT_TOKEN": "123:secret-token",
+    "TELEGRAM_GROUP_ID": "-100",
+    "PERSON_A_ID": "1",
+    "PERSON_A_NAME": "Anna",
+    "PERSON_B_ID": "2",
+    "PERSON_B_NAME": "Bruno",
+    "MODEL": "openrouter:vendor/model",
+    "ADMIN_USER": "admin",
+    "ADMIN_PASSWORD": "admin-password",
+    "ADMIN_SECRET": "admin-secret",
+    "CONFIG_DIR": str(CONFIG_DIR),
+}
+
+
 @pytest.fixture
 def env(tmp_path):
     """Only the required variables, plus test paths."""
-    return {
-        "TELEGRAM_BOT_TOKEN": "123:secret-token",
-        "TELEGRAM_GROUP_ID": "-100",
-        "PERSON_A_ID": "1",
-        "PERSON_A_NAME": "Anna",
-        "PERSON_B_ID": "2",
-        "PERSON_B_NAME": "Bruno",
-        "MODEL": "openrouter:vendor/model",
-        "ADMIN_USER": "admin",
-        "ADMIN_PASSWORD": "admin-password",
-        "ADMIN_SECRET": "admin-secret",
-        "DATA_DIR": str(tmp_path),
-        "CONFIG_DIR": str(CONFIG_DIR),
-    }
+    return REQUIRED | {"DATA_DIR": str(tmp_path)}
 
 
 @pytest.fixture
@@ -41,10 +44,21 @@ def texts(settings):
     return load_texts(settings.app.config_dir)
 
 
-@pytest.fixture
-def engine(settings):
+@pytest.fixture(scope="session")
+def seeded_db(tmp_path_factory):
+    """Seed one database per run. Copying it is much faster than seeding for each test."""
+    folder = tmp_path_factory.mktemp("seeded")
+    settings = Settings.from_env(REQUIRED | {"DATA_DIR": str(folder)})
     engine = make_engine(settings)
     init_db(engine, settings)
+    engine.dispose()
+    return settings.app.expenses_db
+
+
+@pytest.fixture
+def engine(settings, seeded_db):
+    shutil.copy(seeded_db, settings.app.expenses_db)
+    engine = make_engine(settings)
     yield engine
     engine.dispose()
 
