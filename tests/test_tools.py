@@ -4,7 +4,6 @@ from decimal import Decimal
 import pytest
 from langchain.tools import ToolRuntime
 from sqlalchemy import select
-from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from expense_bot.db import Expense, Settlement, Subcategory
@@ -118,14 +117,9 @@ def test_settlement(run, rows):
     assert (saved.person.name, saved.amount, saved.currency) == ("Bruno", Decimal("100.00"), "EUR")
 
 
-def test_database_failure_is_error_message(run, rows, monkeypatch):
-    def broken(*_):
-        raise OperationalError("insert", {}, Exception("disk full"))
-
-    monkeypatch.setattr(Session, "flush", broken)
+def test_database_failure_is_error_message(run, rows, refuse_inserts):
     result = run(GROUP, "add_shared_expense", **SHARED)
     assert result.status == "error"
-    monkeypatch.undo()
     assert rows() == []
 
 

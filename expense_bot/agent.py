@@ -1,0 +1,217 @@
+"""The agent, and the conversation that Telegram talks to."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from langchain.agents import create_agent
+from langchain.chat_models import init_chat_model
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.types import Command
+from sqlalchemy import Engine
+
+from expense_bot.config import Settings, Texts
+from expense_bot.db import PERSONAL, SHARED
+from expense_bot.middleware import CANCELLED, build_middleware
+from expense_bot.tools import ChatContext, build_tools
+
+Outcome = Literal["saved", "cancelled", "failed"]
+
+
+@dataclass(frozen=True)
+class Card:
+    """A write that waits for a decision.
+
+    Parameters
+    ----------
+    id : str
+        Identifies the card when a button is tapped.
+    tool : str
+        Name of the write tool.
+    args : dict[str, Any]
+        Checked arguments, exactly as they will be saved.
+    """
+
+    id: str
+    tool: str
+    args: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Turn:
+    """What to show after a message or a decision."""
+
+    reply: str | None
+    cards: list[Card]
+    report: Path | None
+
+
+def build_model(settings: Settings) -> BaseChatModel:
+    """Create the chat model named in the settings."""
+    options: dict[str, Any] = {}
+    if settings.model.base_url:
+        options["base_url"] = settings.model.base_url
+    return cast("BaseChatModel", init_chat_model(settings.model.name, **options))
+
+
+class Conversation:
+    """One conversation per chat, with cards that survive a restart.
+
+    Parameters
+    ----------
+    engine : Engine
+        The expenses database.
+    settings : Settings
+        All settings.
+    texts : Texts
+        Used by the Excel report.
+    model : BaseChatModel
+        The language model.
+    saver : BaseCheckpointSaver
+        Stores recent messages and open cards.
+    """
+
+    def __init__(
+        self,
+        engine: Engine,
+        settings: Settings,
+        texts: Texts,
+        model: BaseChatModel,
+        saver: BaseCheckpointSaver,
+    ) -> None:
+        self._saver = saver
+        self._chats = {
+            settings.telegram.group_id: SHARED,
+            settings.people.a.id: PERSONAL,
+            settings.people.b.id: PERSONAL,
+        }
+        self._agents: dict[str, Any] = {
+            kind: create_agent(
+                model,
+                build_tools(engine, settings, texts, kind),
+                middleware=build_middleware(engine, settings),
+                context_schema=ChatContext,
+                checkpointer=saver,
+            )
+            for kind in (SHARED, PERSONAL)
+        }
+
+    async def open_cards(self, chat_id: int, ctx: ChatContext) -> list[Card]:
+        """Return the cards of this chat that nobody has decided yet."""
+        state = await self._agents[ctx.kind].aget_state(_config(chat_id))
+        return [
+            Card(id=item.id, tool=item.value["name"], args=item.value["args"])
+            for item in state.interrupts
+        ]
+
+    async def cancel_open(self, chat_id: int, ctx: ChatContext) -> list[Card]:
+        """Cancel every open card of this chat, and return them."""
+        cards = await self.open_cards(chat_id, ctx)
+        if cards:
+            await self._run(chat_id, ctx, Command(resume={card.id: _REJECT for card in cards}))
+        return cards
+
+    async def send(self, chat_id: int, ctx: ChatContext, text: str) -> Turn:
+        """Handle a new message. Open cards must be cancelled first.
+
+        Parameters
+        ----------
+        chat_id : int
+            Telegram chat id.
+        ctx : ChatContext
+            Kind of chat and sender.
+        text : str
+            The message.
+
+        Returns
+        -------
+        Turn
+            The answer, the new cards, or both.
+        """
+        content = f"{ctx.person}: {text}" if ctx.kind == SHARED else text
+        messages = await self._run(chat_id, ctx, {"messages": [HumanMessage(content)]})
+        return _turn(messages, await self.open_cards(chat_id, ctx))
+
+    async def decide(
+        self, chat_id: int, ctx: ChatContext, card_id: str, approve: bool
+    ) -> tuple[Outcome, Turn] | None:
+        """Save or cancel one card.
+
+        Parameters
+        ----------
+        chat_id : int
+            Telegram chat id.
+        ctx : ChatContext
+            Kind of chat, and the person who decides.
+        card_id : str
+            The card.
+        approve : bool
+            Whether to save it.
+
+        Returns
+        -------
+        tuple[Outcome, Turn] or None
+            What happened and what to show next, or None when the card is not open here.
+        """
+        state = await self._agents[ctx.kind].aget_state(_config(chat_id))
+        open_before = {item.id: item.value["tool_call_id"] for item in state.interrupts}
+        if card_id not in open_before:
+            return None
+        decision = {"type": "approve"} if approve else _REJECT
+        messages = await self._run(chat_id, ctx, Command(resume={card_id: decision}))
+        new = [c for c in await self.open_cards(chat_id, ctx) if c.id not in open_before]
+        return _outcome(messages, open_before[card_id]), _turn(messages, new)
+
+    async def compact(self) -> None:
+        """Drop old steps from storage, keeping recent messages and open cards."""
+        for chat_id, kind in self._chats.items():
+            agent, config = self._agents[kind], _config(chat_id)
+            state = await agent.aget_state(config)
+            messages = state.values.get("messages")
+            if messages and not state.interrupts:
+                await self._saver.adelete_thread(str(chat_id))
+                await agent.aupdate_state(config, {"messages": messages}, as_node="__start__")
+
+    async def _run(self, chat_id: int, ctx: ChatContext, step: Any) -> list[AnyMessage]:
+        result = await self._agents[ctx.kind].ainvoke(
+            step, _config(chat_id), context=ctx, durability="exit"
+        )
+        return result["messages"]
+
+
+_REJECT = {"type": "reject", "message": CANCELLED}
+
+
+def _config(chat_id: int) -> dict[str, Any]:
+    return {"configurable": {"thread_id": str(chat_id)}}
+
+
+def _outcome(messages: list[AnyMessage], tool_call_id: str) -> Outcome:
+    """Read the result of a decided card."""
+    for message in messages:
+        if isinstance(message, ToolMessage) and message.tool_call_id == tool_call_id:
+            if message.status == "success":
+                return "saved"
+            return "cancelled" if CANCELLED in str(message.content) else "failed"
+    return "failed"
+
+
+def _turn(messages: list[AnyMessage], cards: list[Card]) -> Turn:
+    """Collect what the messages after the last human one produced."""
+    last = messages[-1]
+    is_answer = isinstance(last, AIMessage) and not last.tool_calls
+    report = None
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        # The file is deleted once sent, so it is never sent twice.
+        if (
+            isinstance(message, ToolMessage)
+            and message.artifact
+            and Path(message.artifact).exists()
+        ):
+            report = Path(message.artifact)
+            break
+    return Turn(reply=(last.text or None) if is_answer else None, cards=cards, report=report)

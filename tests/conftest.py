@@ -50,6 +50,16 @@ def engine(settings):
 
 
 @pytest.fixture
+def refuse_inserts(engine):
+    """Make the database refuse every new expense."""
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "CREATE TRIGGER refuse BEFORE INSERT ON expenses "
+            "BEGIN SELECT RAISE(ABORT, 'refused by test'); END"
+        )
+
+
+@pytest.fixture
 def add(engine):
     """Save an expense and return its id. Defaults to 20 EUR shared, paid by Anna."""
 

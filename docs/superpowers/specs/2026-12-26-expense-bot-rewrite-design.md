@@ -129,7 +129,7 @@ expense_bot/
   admin.py        SQLAdmin views and login
 config/
   prompt.md       system prompt
-  examples_*.md   examples for each kind of chat
+  chat_*.md       rules and examples for each kind of chat
   texts.yaml      card, button and error texts
   seed.yaml       starter categories, from the old repo without income
 compose.yaml  Dockerfile  .env.example  README.md  tests/
