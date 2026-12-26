@@ -84,6 +84,14 @@ class ModelSettings(_Group):
     name: str = Field(alias="MODEL")
     base_url: str | None = Field(None, alias="MODEL_BASE_URL")
 
+    @field_validator("name")
+    @classmethod
+    def _has_provider(cls, value: str) -> str:
+        provider, _, model = value.partition(":")
+        if not model or "/" in provider:
+            raise ValueError("write it as provider:model, such as openrouter:vendor/model")
+        return value
+
 
 class AdminSettings(_Group):
     """Access to the admin page."""

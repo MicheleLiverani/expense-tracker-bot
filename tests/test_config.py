@@ -80,6 +80,8 @@ def test_missing_required_names_the_variable(env, name):
     "change",
     [
         {"TIMEZONE": "Mars/Base"},
+        {"MODEL": "openrouter/free"},
+        {"MODEL": "openrouter:"},
         {"HISTORY_MESSAGES": "0"},
         {"PERSON_B_ID": "1"},
         {"PERSON_B_NAME": "Anna"},
@@ -95,6 +97,13 @@ def test_all_problems_are_listed_at_once(env):
         Settings.from_env({k: v for k, v in env.items() if k not in ("MODEL", "ADMIN_USER")})
     assert "- MODEL:" in str(error.value)
     assert "- ADMIN_USER:" in str(error.value)
+
+
+def test_model_without_provider_is_explained(env):
+    with pytest.raises(SystemExit, match="MODEL: .*provider:model"):
+        Settings.from_env(env | {"MODEL": "openrouter/free"})
+    model = "openrouter:openrouter/free"
+    assert Settings.from_env(env | {"MODEL": model}).model.name == model
 
 
 def test_error_does_not_show_values(env):
