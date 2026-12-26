@@ -141,7 +141,7 @@ class Settlement(Base):
     __table_args__ = (CheckConstraint("amount > 0", "settlement_amount_positive"),)
 
 
-def split(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
+def split_amount(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
     """Split an amount between the two people.
 
     Parameters
@@ -177,10 +177,10 @@ def _compute_shares(_: Mapper[Any], connection: Connection, expense: Expense) ->
         ).scalar_one()
     expense.amount = Decimal(expense.amount).quantize(CENT, ROUND_HALF_UP)
     expense.share_factor = factor
-    expense.share_a, expense.share_b = split(expense.amount, factor)
+    expense.share_a, expense.share_b = split_amount(expense.amount, factor)
 
 
-def balances(session: Session) -> dict[str, Decimal]:
+def compute_balances(session: Session) -> dict[str, Decimal]:
     """Compute who owes whom, for each currency.
 
     Parameters

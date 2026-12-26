@@ -13,7 +13,7 @@ from telegram.error import TimedOut
 from expense_bot.agent import Conversation
 from expense_bot.config import Settings
 from expense_bot.db import Expense
-from expense_bot.telegram import Bot, chat_context, message_filter
+from expense_bot.telegram import Bot, create_chat_context, message_filter
 from tests.fakes import ScriptedModel, calls, query, shared
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
@@ -109,7 +109,7 @@ def saved(engine):
     ],
 )
 def test_access(settings, chat, user, kind, person):
-    ctx = chat_context(settings, chat, user)
+    ctx = create_chat_context(settings, chat, user)
     assert (ctx and ctx.kind, ctx and ctx.person) == (kind, person)
 
 

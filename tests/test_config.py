@@ -120,7 +120,7 @@ def test_secrets_not_in_repr(env):
 def test_env_example_lists_every_variable():
     lines = (ROOT / ".env.example").read_text().splitlines()
     names = {line.lstrip("# ").split("=")[0] for line in lines if "=" in line}
-    assert names == Settings.variables() | READ_BY_LIBRARIES | READ_BY_COMPOSE
+    assert names == Settings.list_variables() | READ_BY_LIBRARIES | READ_BY_COMPOSE
 
 
 def test_unknown_text_key_rejected(tmp_path):

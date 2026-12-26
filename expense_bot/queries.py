@@ -52,7 +52,7 @@ def run_query(settings: Settings, sql: str) -> str:
     return "\n".join(lines)
 
 
-def schema() -> str:
+def describe_schema() -> str:
     """Return the CREATE TABLE statements, for the system prompt."""
     dialect = sqlite.dialect()
     return "\n".join(

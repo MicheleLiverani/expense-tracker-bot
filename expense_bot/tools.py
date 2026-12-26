@@ -21,7 +21,7 @@ from expense_bot.db import (
     Person,
     Settlement,
     Subcategory,
-    balances,
+    compute_balances,
 )
 from expense_bot.queries import run_query
 from expense_bot.report import build_report
@@ -78,7 +78,7 @@ def find_person(session: Session, name: str) -> Person:
     return session.scalars(select(Person).filter_by(name=name)).one()
 
 
-def edit_values(session: Session, args: dict[str, Any]) -> dict[str, Any]:
+def convert_edit_args(session: Session, args: dict[str, Any]) -> dict[str, Any]:
     """Translate cleaned ``edit_expense`` arguments to ``Expense`` attributes.
 
     Parameters
@@ -202,7 +202,7 @@ def build_tools(
         }
         with Session(engine) as session, session.begin():
             expense = session.get_one(Expense, expense_id)
-            for attribute, value in edit_values(session, args).items():
+            for attribute, value in convert_edit_args(session, args).items():
                 setattr(expense, attribute, value)
         return f"Saved changes to id {expense_id}"
 
@@ -230,7 +230,7 @@ def build_tools(
         """Tell who owes whom, for each currency. Only shared expenses count."""
         a, b = settings.people.names
         with Session(engine) as session:
-            totals = balances(session)
+            totals = compute_balances(session)
         lines = [
             f"{b} owes {a} {total:.2f} {currency}"
             if total > 0
@@ -333,6 +333,6 @@ def _check_edit(session: Session, ctx: ChatContext, args: dict[str, Any]) -> Non
         )
     if ctx.kind == PERSONAL and "payer" in args:
         raise InvalidWrite("A personal expense has no payer to change.")
-    new = edit_values(session, args)
+    new = convert_edit_args(session, args)
     if all(getattr(expense, name) == value for name, value in new.items()):
         raise InvalidWrite("Nothing would change.")

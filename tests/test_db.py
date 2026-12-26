@@ -14,9 +14,9 @@ from expense_bot.db import (
     Person,
     Settlement,
     Subcategory,
-    balances,
+    compute_balances,
     init_db,
-    split,
+    split_amount,
 )
 
 D = Decimal
@@ -37,8 +37,8 @@ def subcategory(session, name):
 
 
 def test_split_remainder_goes_to_b():
-    assert split(D("20.00"), D("0.6398")) == (D("12.80"), D("7.20"))
-    assert split(D("0.01"), D("0.5")) == (D("0.01"), D("0.00"))
+    assert split_amount(D("20.00"), D("0.6398")) == (D("12.80"), D("7.20"))
+    assert split_amount(D("0.01"), D("0.5")) == (D("0.01"), D("0.00"))
 
 
 def test_seed_once(engine, settings, session):
@@ -120,17 +120,17 @@ def test_balance(session, add):
     add("20.00", "Supermercato", person="Anna")
     add("10.00", "Ristoranti e Bar", person="Bruno")
     add("99.00", kind="personal")
-    assert balances(session) == {"EUR": D("2.20")}
+    assert compute_balances(session) == {"EUR": D("2.20")}
 
     payback = Settlement(
         occurred_on=date(2026, 12, 27), amount=D("2.20"), currency="EUR", person_id=PERSON_B
     )
     session.add(payback)
     session.commit()
-    assert balances(session) == {}
+    assert compute_balances(session) == {}
 
     add("10.00", "Ristoranti e Bar", currency="USD", person="Bruno")
-    assert balances(session) == {"USD": D("-5.00")}
+    assert compute_balances(session) == {"USD": D("-5.00")}
 
 
 @pytest.mark.parametrize("amount", ["0", "-5"])

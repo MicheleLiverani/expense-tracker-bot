@@ -62,7 +62,7 @@ def build_report(
                     entry.amount if entry.person_id == person else 0
                     for person in (PERSON_A, PERSON_B)
                 ]
-                sheet.append([*_details(entry, texts), *paid])
+                sheet.append([*_list_entry_cells(entry, texts), *paid])
                 row = sheet[sheet.max_row]
                 for cell in row:
                     cell.fill = PAID_BY_A if entry.person_id == PERSON_A else PAID_BY_B
@@ -77,7 +77,7 @@ def build_report(
     return path
 
 
-def _details(entry: Expense | Settlement, texts: Texts) -> list[object]:
+def _list_entry_cells(entry: Expense | Settlement, texts: Texts) -> list[object]:
     """Return the cells from the date to B's share."""
     if isinstance(entry, Settlement):
         label = texts.report_settlement

@@ -57,7 +57,7 @@ class PeopleSettings(_Group):
     b_emoji: str = Field("👤", alias="PERSON_B_EMOJI")
 
     @model_validator(mode="after")
-    def _two_different_people(self) -> Self:
+    def _check_people_differ(self) -> Self:
         if self.a_id == self.b_id or self.a_name == self.b_name:
             raise ValueError("PERSON_A and PERSON_B must have different ids and names")
         return self
@@ -86,7 +86,7 @@ class ModelSettings(_Group):
 
     @field_validator("name")
     @classmethod
-    def _has_provider(cls, value: str) -> str:
+    def _check_provider(cls, value: str) -> str:
         provider, _, model = value.partition(":")
         if not model or "/" in provider:
             raise ValueError("write it as provider:model, such as openrouter:vendor/model")
@@ -113,7 +113,7 @@ class LocaleSettings(_Group):
 
     @field_validator("timezone")
     @classmethod
-    def _known_timezone(cls, value: str) -> str:
+    def _check_timezone(cls, value: str) -> str:
         try:
             ZoneInfo(value)
         except (KeyError, ValueError, OSError) as error:
@@ -183,10 +183,10 @@ class Settings(_Group):
         try:
             return cls.model_validate(dict.fromkeys(cls.model_fields, given))
         except ValidationError as error:
-            _stop("Invalid configuration", error)
+            _exit_with_problems("Invalid configuration", error)
 
     @classmethod
-    def variables(cls) -> set[str]:
+    def list_variables(cls) -> set[str]:
         """Return the names of all env vars read here."""
         groups: list[Any] = [group.annotation for group in cls.model_fields.values()]
         return {field.alias for group in groups for field in group.model_fields.values()}
@@ -233,10 +233,10 @@ def load_texts(config_dir: Path) -> Texts:
     try:
         return Texts.model_validate(data)
     except ValidationError as error:
-        _stop("Invalid texts.yaml", error)
+        _exit_with_problems("Invalid texts.yaml", error)
 
 
-def _stop(title: str, error: ValidationError) -> NoReturn:
+def _exit_with_problems(title: str, error: ValidationError) -> NoReturn:
     """Exit listing each problem, without the values, which may be secret."""
     problems = [
         f"- {item['loc'][-1] if item['loc'] else title}: {item['msg']}"

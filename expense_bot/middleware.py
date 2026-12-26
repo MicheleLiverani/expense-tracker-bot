@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from expense_bot.config import Settings
 from expense_bot.db import Category
-from expense_bot.queries import schema
+from expense_bot.queries import describe_schema
 from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidWrite, check_write
 
 CANCELLED = "Cancelled by the user. Nothing was saved."
@@ -59,7 +59,7 @@ def _explain_error(error: Exception, request: ToolCallRequest) -> str:
     return "The tool failed because of an internal error. Nothing was saved."
 
 
-def _repair(messages: list[AnyMessage]) -> list[AnyMessage]:
+def _add_missing_results(messages: list[AnyMessage]) -> list[AnyMessage]:
     """Give a result to tool calls that lost theirs, because providers require one."""
     answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
     repaired: list[AnyMessage] = []
@@ -92,7 +92,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
 
     @before_model
     def trim(state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
-        messages = _repair(state["messages"])
+        messages = _add_missing_results(state["messages"])
         kept = trim_messages(
             messages,
             max_tokens=settings.limits.history_messages,
@@ -179,7 +179,7 @@ def build_prompt(engine: Engine, settings: Settings, ctx: ChatContext) -> str:
         "language": settings.locale.language,
         "currency": settings.locale.currency,
         "categories": categories,
-        "schema": schema(),
+        "schema": describe_schema(),
         "sender": ctx.person,
     }
     folder = settings.app.config_dir

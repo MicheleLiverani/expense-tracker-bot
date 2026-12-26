@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from expense_bot.config import Settings
 from expense_bot.db import Expense
-from expense_bot.queries import run_query, schema
+from expense_bot.queries import describe_schema, run_query
 
 
 def count(engine):
@@ -61,6 +61,6 @@ def test_timeout(env, engine):
 
 
 def test_schema_lists_every_table():
-    statements = schema()
+    statements = describe_schema()
     for table in ("categories", "subcategories", "expenses", "settlements", "people"):
         assert f"CREATE TABLE {table}" in statements
