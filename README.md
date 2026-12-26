@@ -1,0 +1,92 @@
+# Expense bot
+
+A Telegram bot for two people who share expenses. Write "Eurospin 20" and it proposes the
+expense. Nothing is saved until one of you taps **Salva**.
+
+- **Group chat:** shared expenses, paybacks and the balance.
+- **Private chat:** your personal expenses. They never count in the balance or the Excel file.
+- Both of you can ask about everything, including each other's personal expenses.
+- To correct a proposal, write the correction. To fix a saved expense, ask the bot or use the
+  admin page.
+
+## Set up
+
+1. Create a bot with [@BotFather](https://t.me/BotFather). Send `/setprivacy` and choose
+   **Disable**, so the bot can read the group.
+2. Create a group with both of you and add the bot. Then send `/setjoingroups` to BotFather and
+   choose **Disable**, so nobody can add it elsewhere.
+3. Copy `.env.example` to `.env.dev` and fill it in. Your own id comes from
+   [@userinfobot](https://t.me/userinfobot).
+4. For the group id, write a message in the group and run this. The id is the negative number
+   after `"chat":{"id":`.
+
+   ```bash
+   read -rs T; curl -s "https://api.telegram.org/bot$T/getUpdates"
+   ```
+
+   The id changes if Telegram turns the group into a supergroup. If the bot goes silent in the
+   group, check it again.
+
+## Run
+
+Development, with its own bot, group and database:
+
+```bash
+ENV_FILE=.env.dev docker compose --env-file .env.dev -p expenses-dev up --build -d
+```
+
+Production, with settings in `.env`:
+
+```bash
+docker compose -p expenses up --build -d
+```
+
+Logs: `docker compose -p expenses logs -f bot`. Run the `up` command again after changing the
+env file. Never run two bots with the same token.
+
+## Admin page
+
+<http://127.0.0.1:8000/admin>, only on the machine that runs the bot. From another device:
+
+```bash
+ssh -L 8000:127.0.0.1:8000 <user>@<mac-mini>
+```
+
+Here you correct or delete expenses and manage categories. The shares are calculated for you. A
+new share factor applies to new expenses only.
+
+## Change how it behaves
+
+| What | Where |
+|---|---|
+| Limits, language, currency, model | env file, see `.env.example` |
+| Names, Telegram ids, emojis | env file. Past expenses follow |
+| Instructions and examples for the model | `config/prompt.md`, `config/chat_*.md` |
+| Card and button texts | `config/texts.yaml` |
+| Starter categories | `config/seed.yaml`, before the first start. Later, the admin page |
+
+After changing a file in `config/`, restart with `docker compose -p expenses restart bot`.
+
+## Data
+
+- `expenses.db` holds expenses, paybacks, categories and people.
+- `conversations.db` holds recent messages and open cards. It can be deleted safely while the
+  bot is stopped.
+- Both are in the Docker volume `<project>_data`. `docker compose down -v` deletes it.
+- **There is no automatic backup yet.** To save a copy by hand:
+
+  ```bash
+  docker compose -p expenses exec -T bot python -c "import sqlite3; sqlite3.connect('/data/expenses.db').execute(\"VACUUM INTO '/tmp/copy.db'\"); import sys; sys.stdout.buffer.write(open('/tmp/copy.db','rb').read())" > expenses-backup.db
+  ```
+
+- With `LANGSMITH_TRACING=true`, message texts and amounts go to LangSmith, including personal
+  ones. Set it to `false` to stop that.
+
+## Develop
+
+```bash
+uv sync
+./check.sh   # ruff, ty and pytest
+```
+
+The design is in `docs/superpowers/specs/`.
