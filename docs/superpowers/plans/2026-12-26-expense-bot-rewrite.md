@@ -27,7 +27,7 @@
 These override anything below that disagrees.
 
 - No income: the `Entrate` category and `INCOME_CATEGORY` are gone.
-- No fallback subcategory: the agent always picks the closest existing one. `FALLBACK_SUBCATEGORY` and "Spese Non Categorizzate" are gone, which leaves 48 subcategories in 10 categories.
+- No fallback subcategory: the agent picks an existing one, and asks when it is not clear which one fits. `FALLBACK_SUBCATEGORY` and "Spese Non Categorizzate" are gone, which leaves 48 subcategories in 10 categories.
 - `Settings` is split into groups: `telegram`, `people`, `model`, `admin`, `locale`, `limits`, `app`. For example `settings.people.a.name`, `settings.locale.currency`, `settings.limits.history_messages`, `settings.app.conversations_db`.
 - Table `people` (rows `PERSON_A = 1`, `PERSON_B = 2`: telegram_id, name, emoji) is synced from the env file by `init_db`. Expenses and settlements link to it. Cards show each person's emoji before the name, from `PERSON_A_EMOJI` and `PERSON_B_EMOJI`, default 👤.
 - `check_write` returns cleaned arguments and raises `InvalidWrite`.

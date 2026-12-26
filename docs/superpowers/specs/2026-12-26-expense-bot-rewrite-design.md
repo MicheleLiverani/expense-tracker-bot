@@ -241,8 +241,8 @@ Today is {today}. This is the {chat_kind} chat. Always answer in {language}, bri
 - Never say something is saved unless a tool result says so.
 - Never calculate money yourself. Use the tools.
 - Never add different currencies together.
-- Always choose the closest subcategory from the list, copied exactly. Never ask which one
-  and never invent one. The person can correct it.
+- Choose the subcategory from the list, copied exactly. Never invent one. If it is not clear
+  which one fits, ask one short question that names the two or three most likely ones.
 - If the amount is missing, ask for it. Otherwise use defaults: today, {currency}, and the sender
   as payer.
 - Only expenses and paybacks are recorded. If someone reports income, say so.
