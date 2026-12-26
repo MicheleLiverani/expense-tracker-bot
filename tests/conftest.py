@@ -1,8 +1,13 @@
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from expense_bot.config import Settings, load_texts
+from expense_bot.db import Expense, Subcategory, init_db, make_engine
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
 
@@ -34,3 +39,33 @@ def settings(env):
 @pytest.fixture
 def texts(settings):
     return load_texts(settings.config_dir)
+
+
+@pytest.fixture
+def engine(settings):
+    engine = make_engine(settings)
+    init_db(engine, settings)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def add(engine):
+    """Save an expense and return its id. Defaults to 20 EUR shared, paid by Anna."""
+
+    def _add(amount="20.00", subcategory="Supermercato", **fields):
+        values = {
+            "kind": "shared",
+            "person": "Anna",
+            "currency": "EUR",
+            "description": "Eurospin",
+            "occurred_on": date(2026, 12, 26),
+        } | fields
+        with Session(engine) as session, session.begin():
+            sub = session.scalars(select(Subcategory).filter_by(name=subcategory)).one()
+            expense = Expense(amount=Decimal(amount), subcategory=sub, **values)
+            session.add(expense)
+            session.flush()
+            return expense.id
+
+    return _add

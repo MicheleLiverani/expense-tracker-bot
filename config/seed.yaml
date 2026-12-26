@@ -1,9 +1,12 @@
-taxonomy:
+# Starter categories, loaded only when the database is empty.
+# After that, change them in the admin page.
+# share_factor is the part person A owes, from 0 to 1.
+categories:
   # 1. ENTRATE (Nodi di partenza)
   - category: Entrate (Lorde)
     emoji: "💰"
     share_factor: 1.0
-    expense_types:
+    subcategories:
       - {name: Stipendio Base, emoji: "💵"}
       - {name: Bonus e Premi, emoji: "🎁"}
       - {name: Freelance e Side Hustle, emoji: "💻"}
@@ -17,7 +20,7 @@ taxonomy:
   - category: Tasse e Contributi
     emoji: "🏛️"
     share_factor: 1.0
-    expense_types:
+    subcategories:
       - {name: Imposte sul Reddito (IRPEF/Addizionali), emoji: "🏛️"}
       - {name: Contributi Previdenziali (INPS/Cassa), emoji: "👴"}
       - {name: Ritenute d'Acconto, emoji: "📄"}
@@ -26,7 +29,7 @@ taxonomy:
   - category: Spese di Casa (Fisse)
     emoji: "🏠"
     share_factor: 0.6398
-    expense_types:
+    subcategories:
       - {name: Affitto, emoji: "🏠"}
       - {name: Bolletta Luce, emoji: "💡"}
       - {name: Bolletta Acqua, emoji: "🚰"}
@@ -40,7 +43,7 @@ taxonomy:
   - category: Spese di Casa (Variabili Una Tantum)
     emoji: "🛠️"
     share_factor: 0.6398
-    expense_types:
+    subcategories:
       - {name: Commissioni Agenzia, emoji: "🧾"}
       - {name: Deposito Cauzionale, emoji: "💰"}
       - {name: Arredamento ed Elettrodomestici, emoji: "🛋️"}
@@ -51,7 +54,7 @@ taxonomy:
   - category: Spesa e Alimentari
     emoji: "🛒"
     share_factor: 0.6398
-    expense_types:
+    subcategories:
       - {name: Supermercato, emoji: "🛒"}
       - {name: Consegne a domicilio (Food Delivery), emoji: "🛵"}
       - {name: Mercato locale, emoji: "🥬"}
@@ -61,7 +64,7 @@ taxonomy:
   - category: Trasporti e Mobilità
     emoji: "🚗"
     share_factor: 0.6398
-    expense_types:
+    subcategories:
       - {name: Carburante, emoji: "⛽"}
       - {name: Abbonamenti Mezzi Pubblici, emoji: "🚌"}
       - {name: Taxi e Sharing, emoji: "🚕"}
@@ -74,7 +77,7 @@ taxonomy:
   - category: Tempo Libero e Svago
     emoji: "🎉"
     share_factor: 0.5
-    expense_types:
+    subcategories:
       - {name: Ristoranti e Bar, emoji: "🍽️"}
       - {name: Cinema e Concerti, emoji: "🎬"}
       - {name: Hobby, emoji: "🎨"}
@@ -86,7 +89,7 @@ taxonomy:
   - category: Cura Personale e Salute
     emoji: "💊"
     share_factor: 0.5
-    expense_types:
+    subcategories:
       - {name: Visite Mediche e Farmacia, emoji: "💊"}
       - {name: Dentista e Visite Specialistiche, emoji: "🦷"}
       - {name: Abbigliamento e Shopping, emoji: "👕"}
@@ -97,7 +100,7 @@ taxonomy:
   - category: Debiti e Finanziamenti
     emoji: "💳"
     share_factor: 0.5
-    expense_types:
+    subcategories:
       - {name: Rate Finanziamenti Personali, emoji: "💳"}
       - {name: Rimborsi Carte di Credito, emoji: "🧾"}
       - {name: Prestiti Studenteschi, emoji: "🎓"}
@@ -106,7 +109,7 @@ taxonomy:
   - category: Risparmi e Investimenti
     emoji: "📈"
     share_factor: 0.5
-    expense_types:
+    subcategories:
       - {name: Fondo di Emergenza, emoji: "🆘"}
       - {name: Investimenti (Azioni/ETF/Xeon), emoji: "📈"}
       - {name: Previdenza Complementare (Fondo Pensione), emoji: "👴"}
@@ -117,7 +120,7 @@ taxonomy:
   - category: Varie e Cuscinetto
     emoji: "🧩"
     share_factor: 0.5
-    expense_types:
+    subcategories:
       - {name: Spese Varie/Imprevisti, emoji: "🧩"}
       - {name: Spese Non Categorizzate, emoji: "❓"}
       - {name: Rimanenza non spesa (Surplus/Liquidità), emoji: "💧"}
