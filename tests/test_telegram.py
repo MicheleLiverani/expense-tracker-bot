@@ -8,12 +8,13 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
+from telegram.error import TimedOut
 
 from expense_bot.agent import Conversation
 from expense_bot.config import Settings
 from expense_bot.db import Expense
 from expense_bot.telegram import Bot, chat_context, message_filter
-from tests.fakes import ScriptedModel, calls, shared
+from tests.fakes import ScriptedModel, calls, query, shared
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
 
@@ -179,6 +180,34 @@ def test_failed_save_updates_card(play, refuse_inserts):
     play(ScriptedModel(calls(shared()), "Riprova più tardi."), scenario)
     assert group.texts[0].endswith("⚠️ Non salvata")
     assert group.texts[1] == "Riprova più tardi."
+
+
+def test_saved_card_is_marked_when_the_model_fails_afterwards(play, saved, texts):
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "20, e quanto dobbiamo?"), None)
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), None)
+
+    play(ScriptedModel(calls(shared(), query()), ConnectionError("down")), scenario)
+    assert group.texts[0].endswith("✅ Salvata")
+    assert group.texts[1] == texts.error
+    assert saved() == 1
+
+
+@pytest.mark.parametrize("broken", ["answer", "edit_message_text"])
+def test_telegram_failure_still_tells_the_result(play, saved, broken):
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
+        tap = tapped(group, ANNA, group.sent[0], 0)
+        setattr(tap.callback_query, broken, AsyncMock(side_effect=TimedOut()))
+        await bot.on_tap(tap, None)
+
+    play(ScriptedModel(calls(shared())), scenario)
+    assert group.texts[-1].endswith("✅ Salvata")
+    assert saved() == 1
 
 
 def test_double_tap_saves_once(play, saved):

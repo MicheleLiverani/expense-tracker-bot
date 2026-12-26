@@ -83,6 +83,11 @@ def test_report_dates_inclusive(report, add):
     assert report(date(2026, 12, 1), date(2026, 12, 25)) is None
 
 
+def test_control_characters_do_not_break_the_report(report, add):
+    add(description="Euro\x07spin")
+    assert report()["EUR"]["B2"].value == "Eurospin"
+
+
 def test_empty_period_returns_none(report, add):
     add(kind="personal")
     assert report() is None

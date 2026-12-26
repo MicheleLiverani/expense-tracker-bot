@@ -27,6 +27,7 @@ def test_defaults(env):
     assert (s.locale.decimal_separator, s.locale.thousands_separator) == (",", ".")
     assert s.locale.date_format == "%d/%m/%Y"
     assert s.limits.model_dump() == {
+        "model_timeout_seconds": 60,
         "history_messages": 10,
         "max_model_calls": 8,
         "max_message_chars": 1000,

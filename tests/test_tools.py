@@ -117,12 +117,6 @@ def test_settlement(run, rows):
     assert (saved.person.name, saved.amount, saved.currency) == ("Bruno", Decimal("100.00"), "EUR")
 
 
-def test_database_failure_is_error_message(run, rows, refuse_inserts):
-    result = run(GROUP, "add_shared_expense", **SHARED)
-    assert result.status == "error"
-    assert rows() == []
-
-
 def test_get_balance(run, add):
     assert "Nobody" in run(GROUP, "get_balance").content
     add()
@@ -174,6 +168,7 @@ def test_check_lists_people(check):
         ({"amount": -1}, "amount"),
         ({"amount": float("nan")}, "amount"),
         ({"amount": 0.001}, "amount"),
+        ({"amount": 1e30}, "amount"),
         ({"amount": "tanto"}, "amount"),
         ({"occurred_on": "2026-02-31"}, "occurred_on"),
         ({"currency": "euro"}, "currency"),

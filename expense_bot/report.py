@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font, PatternFill
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -83,7 +84,7 @@ def _details(entry: Expense | Settlement, texts: Texts) -> list[object]:
         return [entry.occurred_on, None, entry.amount, None, label, None, None, None]
     return [
         entry.occurred_on,
-        entry.description,
+        ILLEGAL_CHARACTERS_RE.sub("", entry.description),
         entry.amount,
         entry.subcategory.category.name,
         entry.subcategory.name,

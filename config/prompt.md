@@ -35,6 +35,8 @@ Always answer in {language}, in one or two short sentences of plain text, withou
 
 - kind is 'shared' or 'personal'. Say which one you counted when it matters.
 - person_id is who paid, or the owner of a personal expense. Join people to get the name.
+- share_a is the part of {person_a} (person_id 1), share_b the part of {person_b} (person_id 2).
+  Only shared expenses have them.
 - Join subcategories and categories to get their names.
 - Use ROUND(SUM(amount), 2) and group by currency.
 

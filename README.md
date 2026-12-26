@@ -76,7 +76,9 @@ After changing a file in `config/`, restart with `docker compose -p expenses res
 - **There is no automatic backup yet.** To save a copy by hand:
 
   ```bash
-  docker compose -p expenses exec -T bot python -c "import sqlite3; sqlite3.connect('/data/expenses.db').execute(\"VACUUM INTO '/tmp/copy.db'\"); import sys; sys.stdout.buffer.write(open('/tmp/copy.db','rb').read())" > expenses-backup.db
+  docker compose -p expenses exec -T bot sh -c \
+    "rm -f /tmp/copy.db && python -c \"import sqlite3; sqlite3.connect('/data/expenses.db').execute('VACUUM INTO \'/tmp/copy.db\'')\" && cat /tmp/copy.db" \
+    > backup.tmp && mv backup.tmp "expenses-$(date +%F).db"
   ```
 
 - With `LANGSMITH_TRACING=true`, message texts and amounts go to LangSmith, including personal

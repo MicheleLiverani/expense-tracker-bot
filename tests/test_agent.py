@@ -147,22 +147,132 @@ def test_failed_save(talk, amounts, refuse_inserts):
     assert amounts() == []
 
 
-def test_crash_while_saving_keeps_card_open(talk, amounts, monkeypatch):
+def test_crash_while_saving_is_a_failed_card(talk, amounts, monkeypatch):
+    model = ScriptedModel(calls(shared()), "Non l'ho salvata.", "ciao")
+
     def crash(*_):
         raise RuntimeError("crash")
 
     async def scenario(chat):
         (card,) = (await chat.send(GROUP_ID, GROUP, "Eurospin 20")).cards
-        with monkeypatch.context() as patch:
-            patch.setattr("expense_bot.middleware.check_write", crash)
-            with pytest.raises(RuntimeError):
-                await chat.decide(GROUP_ID, GROUP, card.id, approve=True)
-        assert await chat.open_cards(GROUP_ID, GROUP) == [card]
-        outcome, _ = await chat.decide(GROUP_ID, GROUP, card.id, approve=True)
-        assert outcome == "saved"
+        monkeypatch.setattr("expense_bot.tools.find_person", crash)
+        outcome, turn = await chat.decide(GROUP_ID, GROUP, card.id, approve=True)
+        assert (outcome, turn.reply) == ("failed", "Non l'ho salvata.")
+        assert (await chat.send(GROUP_ID, GROUP, "ciao")).reply == "ciao"
 
-    talk(ScriptedModel(calls(shared())), scenario)
+    talk(model, scenario)
+    assert amounts() == []
+
+
+@pytest.mark.parametrize(
+    ("ctx", "call"),
+    [
+        (GROUP, ("get_balance", {})),
+        (GROUP, ("query_expenses", {"sql": "SELECT '\ud800'"})),
+        (GROUP, shared(1e30)),
+        (ANNA, ("add_settlement", {"payer": "Anna", "amount": 5, "occurred_on": "2026-12-26"})),
+        (ANNA, ("no_such_tool", {})),
+    ],
+)
+def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
+    model = ScriptedModel(calls(call), "Non riesco.", "ciao")
+
+    def crash(*_):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr("expense_bot.tools.balances", crash)
+    chat_id = GROUP_ID if ctx is GROUP else 1
+
+    async def scenario(chat):
+        turn = await chat.send(chat_id, ctx, "prova")
+        assert (turn.reply, turn.cards) == ("Non riesco.", [])
+        assert (await chat.send(chat_id, ctx, "ciao")).reply == "ciao"
+
+    talk(model, scenario)
+    result = model.seen[1][-1]
+    assert result.status == "error"
+    assert "secret detail" not in result.content
+
+
+def test_interrupted_tool_call_is_repaired(talk):
+    model = ScriptedModel("uno", "due")
+
+    async def scenario(chat):
+        await chat.send(GROUP_ID, GROUP, "a")
+        config = {"configurable": {"thread_id": str(GROUP_ID)}}
+        lost = {"messages": [calls(query(), query())]}
+        await chat._agents["shared"].aupdate_state(config, lost, as_node="model")
+        assert (await chat.send(GROUP_ID, GROUP, "b")).reply == "due"
+
+    talk(model, scenario)
+    assert [m.type for m in model.seen[1][1:]] == ["human", "ai", "ai", "tool", "tool", "human"]
+
+
+def test_slow_model_times_out(talk, env):
+    async def slow():
+        await asyncio.sleep(30)
+
+    model = ScriptedModel(slow, "eccomi")
+
+    async def scenario(chat):
+        with pytest.raises(TimeoutError):
+            await chat.send(GROUP_ID, GROUP, "ciao")
+        assert (await chat.send(GROUP_ID, GROUP, "ci sei?")).reply == "eccomi"
+
+    talk(model, scenario, Settings.from_env(env | {"MODEL_TIMEOUT_SECONDS": "1"}))
+
+
+def test_saved_card_is_closed_before_the_model_answers(talk, amounts, engine, settings, texts):
+    """A restart while the model answers must not offer the saved card again."""
+    seen_by_restarted_bot = []
+
+    async def answer():
+        path = str(settings.app.conversations_db)
+        async with AsyncSqliteSaver.from_conn_string(path) as saver:
+            other = Conversation(engine, settings, texts, ScriptedModel(), saver)
+            seen_by_restarted_bot.append(await other.open_cards(GROUP_ID, GROUP))
+        return "fatto"
+
+    async def scenario(chat):
+        (card,) = (await chat.send(GROUP_ID, GROUP, "20, e quanto dobbiamo?")).cards
+        outcome, turn = await chat.decide(GROUP_ID, GROUP, card.id, approve=True)
+        assert (outcome, turn.reply) == ("saved", "fatto")
+
+    talk(ScriptedModel(calls(shared(), query()), answer), scenario)
+    assert seen_by_restarted_bot == [[]]
     assert amounts() == [20]
+
+
+def test_saved_even_if_the_model_fails_afterwards(talk, amounts, texts):
+    model = ScriptedModel(calls(shared(), query()), ConnectionError("down"))
+
+    async def scenario(chat):
+        (card,) = (await chat.send(GROUP_ID, GROUP, "20, e quanto dobbiamo?")).cards
+        outcome, turn = await chat.decide(GROUP_ID, GROUP, card.id, approve=True)
+        assert (outcome, turn.reply, turn.cards) == ("saved", texts.error, [])
+
+    talk(model, scenario)
+    assert amounts() == [20]
+
+
+@pytest.mark.parametrize("one_by_one", [True, False])
+def test_cancel_works_after_the_category_changed(talk, engine, one_by_one):
+    model = ScriptedModel(calls(shared()), "ciao")
+
+    async def scenario(chat):
+        (card,) = (await chat.send(GROUP_ID, GROUP, "Eurospin 20")).cards
+        with Session(engine) as session, session.begin():
+            session.scalars(select(Subcategory).filter_by(name="Supermercato")).one().name = "Spesa"
+        if one_by_one:
+            outcome, _ = await chat.decide(GROUP_ID, GROUP, card.id, approve=False)
+            assert outcome == "cancelled"
+        else:
+            assert await chat.cancel_open(GROUP_ID, GROUP) == [card]
+        assert await chat.open_cards(GROUP_ID, GROUP) == []
+        assert len(model.seen) == 1
+        assert (await chat.send(GROUP_ID, GROUP, "ciao")).reply == "ciao"
+
+    talk(model, scenario)
 
 
 def test_decide_unknown_or_decided_card(talk, amounts):
@@ -305,6 +415,7 @@ def test_prompt_filled(engine, settings, ctx):
     assert "{" not in prompt
     other = "add_personal_expense" if ctx is GROUP else "add_shared_expense"
     assert other not in prompt
+    assert "share_a is the part of Anna" in prompt
 
 
 def test_prompt_uses_current_categories(talk, engine):
@@ -323,3 +434,4 @@ def test_build_model(env, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "key")
     model = build_model(Settings.from_env(env))
     assert type(model).__name__ == "ChatOpenRouter"
+    assert vars(model)["request_timeout"] == 60_000  # milliseconds

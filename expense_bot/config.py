@@ -118,8 +118,9 @@ class LocaleSettings(_Group):
 
 
 class LimitSettings(_Group):
-    """Limits that keep conversations and queries small."""
+    """Limits that keep answers quick, and conversations and queries small."""
 
+    model_timeout_seconds: PositiveInt = Field(60, alias="MODEL_TIMEOUT_SECONDS")
     history_messages: PositiveInt = Field(10, alias="HISTORY_MESSAGES")
     max_model_calls: PositiveInt = Field(8, alias="MAX_MODEL_CALLS")
     max_message_chars: PositiveInt = Field(1000, alias="MAX_MESSAGE_CHARS")

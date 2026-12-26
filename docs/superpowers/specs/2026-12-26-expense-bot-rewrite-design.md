@@ -202,6 +202,10 @@ imported from it. We write no graph of our own.
 
 Cancel is a `reject` with a fixed message: "Cancelled by the user. Nothing was saved."
 
+`ToolErrorMiddleware` wraps Validate and turns any failure into an error the model can explain.
+Each model call is limited to `MODEL_TIMEOUT_SECONDS`. Trim also adds an error result to a tool
+call that was interrupted, because providers reject a history without it.
+
 This combination was tested with a scripted model on langchain 1.7.1, langgraph 1.3.6 and
 langgraph-checkpoint-sqlite 3.2.0. An invalid category was retried without a card, a card
 survived a restart, cancel made no model call, two cards were decided separately, and
@@ -211,8 +215,9 @@ trimming kept a valid history. In `per_call` mode the resume value is
 ### Conversations (`conversations.db`)
 
 `AsyncSqliteSaver`, one thread per chat. It is a separate file so the SQL tool cannot read
-chats and the backup leaves them out. Deleting it loses no expenses. Runs use
-`durability="exit"` to save once per run. At startup, threads with no open card are rewritten
+chats and the backup leaves them out. Deleting it loses no expenses. New
+messages are saved once per run (`durability="exit"`). Decisions are saved at every step
+(`"sync"`), so a restart right after a save cannot offer the same card again. At startup, threads with no open card are rewritten
 with only their current messages, which clears old steps.
 
 ### Prompt
@@ -316,6 +321,7 @@ Optional variables, with their defaults:
 | `LANGUAGE` | `Italiano` |
 | `DEFAULT_CURRENCY` | `EUR` |
 | `TIMEZONE` | `Europe/Rome` |
+| `MODEL_TIMEOUT_SECONDS` | `60` |
 | `HISTORY_MESSAGES` | `10` |
 | `MAX_MODEL_CALLS` | `8` |
 | `MAX_MESSAGE_CHARS` | `1000` |

@@ -9,7 +9,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import Engine
 from telegram import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
 from telegram.constants import MessageLimit
-from telegram.error import BadRequest
+from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -93,7 +93,7 @@ class Bot:
             return
         for card in await self._conversation.cancel_open(chat.id, ctx):
             if sent := self._sent.pop(card.id, None):
-                with suppress(BadRequest):
+                with suppress(TelegramError):
                     await sent.edit_text(f"{sent.text}\n\n{self._texts.cancelled}")
         await self._show(chat, ctx, await self._conversation.send(chat.id, ctx, message.text))
 
@@ -106,24 +106,26 @@ class Bot:
         action, card_id = query.data.split(":", 1)
         result = await self._conversation.decide(chat.id, ctx, card_id, approve=action == SAVE)
         self._sent.pop(card_id, None)
-        # Telegram refuses answers to old taps and edits that change nothing.
+        # Telegram refuses answers to old taps. The decision counts anyway.
         if result is None:
-            with suppress(BadRequest):
+            with suppress(TelegramError):
                 await query.answer(self._texts.already_decided)
-            with suppress(BadRequest):
+            with suppress(TelegramError):
                 await query.edit_message_reply_markup(None)
             return
         outcome, turn = result
-        with suppress(BadRequest):
+        with suppress(TelegramError):
             await query.answer()
         mark = {
             "saved": self._texts.saved,
             "cancelled": self._texts.cancelled,
             "failed": self._texts.not_saved,
         }[outcome]
-        with suppress(BadRequest):
-            text = getattr(query.message, "text", None)
+        text = getattr(query.message, "text", None)
+        try:
             await query.edit_message_text(f"{text}\n\n{mark}" if text else mark)
+        except TelegramError:
+            await chat.send_message(mark)
         await self._show(chat, ctx, turn)
 
     async def on_error(self, update: object, context: Any) -> None:

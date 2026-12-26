@@ -1,23 +1,20 @@
 """Tools the agent can call, and the checks made before a write reaches a person."""
 
-import logging
-from collections.abc import Generator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Any, Literal
 
 from langchain.tools import ToolRuntime, tool
-from langchain_core.tools import BaseTool, ToolException
+from langchain_core.tools import BaseTool
 from pydantic import Field, ValidationError
 from sqlalchemy import Engine, select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from expense_bot.config import Settings, Texts
 from expense_bot.db import (
     CENT,
+    MAX_AMOUNT,
     PERSONAL,
     SHARED,
     Expense,
@@ -29,13 +26,13 @@ from expense_bot.db import (
 from expense_bot.queries import run_query
 from expense_bot.report import build_report
 
-logger = logging.getLogger(__name__)
-
 WRITE_TOOLS = frozenset(
     {"add_shared_expense", "add_personal_expense", "edit_expense", "add_settlement"}
 )
 
-Amount = Annotated[float, Field(gt=0, allow_inf_nan=False, description="Total, as a number")]
+Amount = Annotated[
+    float, Field(gt=0, lt=MAX_AMOUNT, allow_inf_nan=False, description="Total, as a number")
+]
 Subcat = Annotated[str, Field(description="Exact name from the list of subcategories")]
 Payer = Annotated[str, Field(description="Name of the person who paid")]
 Day = Annotated[date, Field(description="YYYY-MM-DD")]
@@ -53,10 +50,13 @@ class ChatContext:
         Kind of expense this chat records.
     person : str
         Name of the sender.
+    cancelled : frozenset[str]
+        Tool calls the person has just cancelled.
     """
 
     kind: Literal["shared", "personal"]
     person: str
+    cancelled: frozenset[str] = frozenset()
 
 
 class InvalidWrite(Exception):
@@ -66,17 +66,6 @@ class InvalidWrite(Exception):
 def to_money(amount: float) -> Decimal:
     """Convert an amount from the model to cents precision."""
     return Decimal(str(amount)).quantize(CENT, ROUND_HALF_UP)
-
-
-@contextmanager
-def _saving(engine: Engine) -> Generator[Session]:
-    """Open a transaction, and report a failure to the model instead of crashing."""
-    try:
-        with Session(engine) as session, session.begin():
-            yield session
-    except SQLAlchemyError as error:
-        logger.exception("Write failed")
-        raise ToolException("Not saved: the database refused the change.") from error
 
 
 def find_subcategory(session: Session, name: str) -> Subcategory | None:
@@ -151,7 +140,7 @@ def build_tools(
         description: str,
         currency: str | None,
     ) -> str:
-        with _saving(engine) as session:
+        with Session(engine) as session, session.begin():
             expense = Expense(
                 kind=kind,
                 person=find_person(session, person),
@@ -211,7 +200,7 @@ def build_tools(
             "description": description,
             "currency": currency,
         }
-        with _saving(engine) as session:
+        with Session(engine) as session, session.begin():
             expense = session.get_one(Expense, expense_id)
             for attribute, value in edit_values(session, args).items():
                 setattr(expense, attribute, value)
@@ -225,7 +214,7 @@ def build_tools(
         currency: Currency | None = None,
     ) -> str:
         """Propose a payback from one person to the other. It is not an expense."""
-        with _saving(engine) as session:
+        with Session(engine) as session, session.begin():
             session.add(
                 Settlement(
                     person=find_person(session, payer),
@@ -275,8 +264,6 @@ def build_tools(
         if kind == SHARED
         else [add_personal_expense, edit_expense]
     )
-    for write in writes:
-        write.handle_tool_error = True
     return [*writes, get_balance, query_expenses, export_report]
 
 

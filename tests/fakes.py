@@ -1,3 +1,4 @@
+import inspect
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -6,7 +7,11 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 
 class ScriptedModel(BaseChatModel):
-    """Answers with the next item of the script. An exception in the script is raised."""
+    """Answers with the next item of the script.
+
+    An exception is raised, and an async function is awaited to get the answer. Like real
+    providers, it refuses a history where a tool call has no result right after it.
+    """
 
     script: list[Any]
     seen: list[Any] = []
@@ -21,13 +26,33 @@ class ScriptedModel(BaseChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
 
-    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+    def _generate(self, *args, **kwargs):
+        raise NotImplementedError
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        check_history(messages)
         self.seen.append(messages)
         answer = self.script.pop(0)
+        if inspect.iscoroutinefunction(answer):
+            answer = await answer()
         if isinstance(answer, Exception):
             raise answer
         message = AIMessage(answer) if isinstance(answer, str) else answer
         return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+def check_history(messages):
+    """Fail when a tool call is not followed by its result, or the other way round."""
+    waiting = set()
+    for message in messages:
+        if message.type == "tool":
+            assert message.tool_call_id in waiting, "tool result without a call"
+            waiting.remove(message.tool_call_id)
+            continue
+        assert not waiting, "tool call without a result"
+        if message.type == "ai":
+            waiting = {call["id"] for call in message.tool_calls}
+    assert not waiting, "tool call without a result"
 
 
 _ids = iter(range(10**6))

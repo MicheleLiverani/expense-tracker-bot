@@ -37,6 +37,7 @@ PERSON_A = 1  # id of the reference person
 PERSON_B = 2
 CENT = Decimal("0.01")
 MONEY = Numeric(10, 2)
+MAX_AMOUNT = 10**8  # what a MONEY column can hold
 FACTOR = Numeric(5, 4)
 
 

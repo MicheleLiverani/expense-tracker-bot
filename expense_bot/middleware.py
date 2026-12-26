@@ -1,5 +1,7 @@
 """Middleware around LangChain's own approval step."""
 
+import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any, cast
@@ -10,12 +12,15 @@ from langchain.agents.middleware import (
     HumanInTheLoopMiddleware,
     ModelCallLimitMiddleware,
     ModelRequest,
+    ModelResponse,
+    ToolErrorMiddleware,
     before_model,
     dynamic_prompt,
+    wrap_model_call,
     wrap_tool_call,
 )
 from langchain.tools.tool_node import ToolCallRequest
-from langchain_core.messages import RemoveMessage, ToolMessage, trim_messages
+from langchain_core.messages import AIMessage, AnyMessage, RemoveMessage, ToolMessage, trim_messages
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
 from langgraph.types import Command
@@ -28,6 +33,9 @@ from expense_bot.queries import schema
 from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidWrite, check_write
 
 CANCELLED = "Cancelled by the user. Nothing was saved."
+INTERRUPTED = "Interrupted. Check with query_expenses whether it was saved."
+
+logger = logging.getLogger(__name__)
 
 
 @before_model(can_jump_to=["end"])
@@ -41,6 +49,29 @@ def stop_after_decision(state: AgentState, runtime: Runtime) -> dict[str, Any] |
     cancelled = any(CANCELLED in str(m.content) for m in results)
     all_saved = all(m.name in WRITE_TOOLS and m.status == "success" for m in results)
     return {"jump_to": "end"} if results and (cancelled or all_saved) else None
+
+
+def _explain_error(error: Exception, request: ToolCallRequest) -> str:
+    """Tell the model what to correct, or only that the tool failed."""
+    if isinstance(error, InvalidWrite):
+        return str(error)
+    logger.error("Tool %s failed", request.tool_call["name"], exc_info=error)
+    return "The tool failed because of an internal error. Nothing was saved."
+
+
+def _repair(messages: list[AnyMessage]) -> list[AnyMessage]:
+    """Give a result to tool calls that lost theirs, because providers require one."""
+    answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+    repaired: list[AnyMessage] = []
+    for message in messages:
+        repaired.append(message)
+        if isinstance(message, AIMessage):
+            repaired += [
+                ToolMessage(INTERRUPTED, name=c["name"], tool_call_id=c["id"], status="error")
+                for c in message.tool_calls
+                if c["id"] not in answered
+            ]
+    return repaired
 
 
 def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware[Any, Any]]:
@@ -61,14 +92,16 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
 
     @before_model
     def trim(state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
+        messages = _repair(state["messages"])
         kept = trim_messages(
-            state["messages"],
+            messages,
             max_tokens=settings.limits.history_messages,
             token_counter=len,
             strategy="last",
             start_on="human",
         )
-        if not kept or len(kept) == len(state["messages"]):
+        kept = kept or messages
+        if kept == state["messages"]:
             return None
         return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]}
 
@@ -76,21 +109,27 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
     async def prompt(request: ModelRequest[ChatContext]) -> str:
         return build_prompt(engine, settings, request.runtime.context)
 
+    @wrap_model_call
+    async def limit_time(
+        request: ModelRequest[ChatContext],
+        handler: Callable[[ModelRequest[ChatContext]], Awaitable[ModelResponse]],
+    ) -> ModelResponse:
+        async with asyncio.timeout(settings.limits.model_timeout_seconds):
+            return await handler(request)
+
     @wrap_tool_call
     async def validate(
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
     ) -> ToolMessage | Command:
         call, tool = request.tool_call, request.tool
-        if tool is None or call["name"] not in WRITE_TOOLS:
-            return await handler(request)
         ctx = cast("ChatContext", request.runtime.context)
-        try:
-            args = check_write(engine, settings, ctx, tool, call["args"])
-        except InvalidWrite as error:
-            return ToolMessage(
-                str(error), name=call["name"], tool_call_id=call["id"], status="error"
-            )
+        if tool is None:
+            raise InvalidWrite("This tool does not exist in this chat.")
+        # A cancelled write needs no check, and must be cancelled even if it is not valid now.
+        if call["name"] not in WRITE_TOOLS or call["id"] in ctx.cancelled:
+            return await handler(request)
+        args = check_write(engine, settings, ctx, tool, call["args"])
         return await handler(request.override(tool_call={**call, "args": args}))
 
     return [
@@ -98,6 +137,8 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         trim,
         prompt,
         ModelCallLimitMiddleware(run_limit=settings.limits.max_model_calls, exit_behavior="error"),
+        limit_time,
+        ToolErrorMiddleware(_explain_error),
         validate,
         HumanInTheLoopMiddleware(
             {name: {"allowed_decisions": ["approve", "reject"]} for name in WRITE_TOOLS},
