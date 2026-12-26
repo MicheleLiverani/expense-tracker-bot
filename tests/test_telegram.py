@@ -133,6 +133,16 @@ def test_stranger_gets_no_reply_and_no_model_call(play, saved):
     assert group.sent[0].buttons
 
 
+def test_refusal_is_logged_with_ids(play, caplog):
+    async def scenario(bot):
+        await bot.on_message(written(FakeChat(-200), ANNA, "ciao"), None)
+        await bot.on_message(written(FakeChat(GROUP), ANNA, "ciao"), None)
+
+    with caplog.at_level("INFO", logger="expense_bot.telegram"):
+        play(ScriptedModel("eccomi"), scenario)
+    assert caplog.messages == ["Refused user 1 in chat -200"]
+
+
 def test_card_sent_with_buttons(play):
     group = FakeChat(GROUP)
 

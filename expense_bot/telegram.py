@@ -142,7 +142,10 @@ class Bot:
         chat, user = update.effective_chat, update.effective_user
         if chat is None or user is None:
             return None, None
-        return chat, chat_context(self._settings, chat.id, user.id)
+        ctx = chat_context(self._settings, chat.id, user.id)
+        if ctx is None:  # a stranger, or a wrong id in the settings
+            logger.info("Refused user %s in chat %s", user.id, chat.id)
+        return chat, ctx
 
     async def _show(self, chat: Chat, ctx: ChatContext, turn: Turn) -> None:
         """Send the file, the answer and the new cards."""
