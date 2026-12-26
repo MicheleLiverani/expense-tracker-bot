@@ -120,9 +120,9 @@ class LocaleSettings(_Group):
             raise ValueError("unknown timezone") from error
         return value
 
-    def today(self) -> date:
-        """Return today's date in the configured timezone."""
-        return datetime.now(ZoneInfo(self.timezone)).date()
+    def get_local_day(self, moment: datetime) -> date:
+        """Return the day of a moment in the configured timezone."""
+        return moment.astimezone(ZoneInfo(self.timezone)).date()
 
 
 class LimitSettings(_Group):
@@ -200,7 +200,6 @@ class Texts(BaseModel):
     shared: str
     personal: str
     settlement: str
-    edit: str
     paid_by: str
     settlement_line: str
     save: str

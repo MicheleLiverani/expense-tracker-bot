@@ -1,7 +1,7 @@
 import asyncio
 import sqlite3
 from contextlib import closing
-from pathlib import Path
+from datetime import date
 
 import pytest
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -15,9 +15,10 @@ from expense_bot.middleware import build_prompt
 from expense_bot.tools import ChatContext
 from tests.fakes import ScriptedModel, calls, query, shared
 
+TODAY = date(2026, 12, 26)
 GROUP_ID = -100
-GROUP = ChatContext("shared", "Anna")
-ANNA = ChatContext("personal", "Anna")
+GROUP = ChatContext("shared", "Anna", TODAY)
+ANNA = ChatContext("personal", "Anna", TODAY)
 
 
 @pytest.fixture
@@ -55,7 +56,7 @@ def test_card_then_save(talk, amounts):
             20,
             "EUR",
         )
-        assert (turn.reply, turn.report, amounts()) == (None, None, [])
+        assert (turn.reply, turn.reports, amounts()) == (None, [], [])
         outcome, after = await chat.decide_card(GROUP_ID, GROUP, card.id, approve=True)
         assert (outcome, after.reply, after.cards) == ("saved", None, [])
         assert await chat.get_open_cards(GROUP_ID, GROUP) == []
@@ -375,9 +376,9 @@ def test_report_is_returned_once(talk, add):
     async def scenario(chat):
         turn = await chat.answer_message(GROUP_ID, GROUP, "excel di dicembre")
         assert turn.reply == "Ecco il file."
-        assert isinstance(turn.report, Path)
-        assert turn.report.exists()
-        assert (await chat.answer_message(GROUP_ID, GROUP, "grazie")).report is None
+        (report,) = turn.reports
+        assert report.exists()
+        assert (await chat.answer_message(GROUP_ID, GROUP, "grazie")).reports == []
 
     talk(model, scenario)
 
@@ -409,8 +410,7 @@ def test_prompt_filled(engine, settings, ctx):
     prompt = build_prompt(engine, settings, ctx)
     with Session(engine) as session:
         names = session.scalars(select(Subcategory.name)).all()
-    today = settings.locale.today().isoformat()
-    for text in (*names, "Anna", "Bruno", "Italiano", "EUR", today, "CREATE TABLE expenses"):
+    for text in (*names, "Anna", "Bruno", "Italiano", "EUR", "2026-12-26", "CREATE TABLE expenses"):
         assert text in prompt
     assert "{" not in prompt
     other = "add_personal_expense" if ctx is GROUP else "add_shared_expense"

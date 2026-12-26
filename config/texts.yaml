@@ -3,7 +3,6 @@
 shared: "👥 CONDIVISA"
 personal: "🔒 PERSONALE"
 settlement: "🤝 RIMBORSO"
-edit: "✏️ MODIFICA"
 paid_by: "pagato da {name}"
 settlement_line: "{payer} → {payee}"
 save: "✅ Salva"

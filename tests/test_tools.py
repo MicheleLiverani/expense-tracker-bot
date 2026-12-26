@@ -15,9 +15,10 @@ from expense_bot.tools import (
     check_write,
 )
 
-GROUP = ChatContext("shared", "Anna")
-ANNA = ChatContext("personal", "Anna")
-BRUNO = ChatContext("personal", "Bruno")
+TODAY = date(2026, 12, 26)
+GROUP = ChatContext("shared", "Anna", TODAY)
+ANNA = ChatContext("personal", "Anna", TODAY)
+BRUNO = ChatContext("personal", "Bruno", TODAY)
 NEW = {"amount": 20, "subcategory": "Supermercato", "occurred_on": "2026-12-26"}
 SHARED = NEW | {"payer": "Bruno"}
 
@@ -53,7 +54,7 @@ def run(tools):
 @pytest.fixture
 def check(engine, settings, tools):
     def _check(ctx, name, **args):
-        return check_write(engine, settings, ctx, tools(ctx)[name], args)
+        return check_write(engine, settings, tools(ctx)[name], args)
 
     return _check
 
@@ -73,8 +74,8 @@ def rows(engine):
 
 def test_toolsets(tools):
     read = {"get_balance", "query_expenses", "export_report"}
-    assert set(tools(GROUP)) == read | {"add_shared_expense", "edit_expense", "add_settlement"}
-    assert set(tools(ANNA)) == read | {"add_personal_expense", "edit_expense"}
+    assert set(tools(GROUP)) == read | {"add_shared_expense", "add_settlement"}
+    assert set(tools(ANNA)) == read | {"add_personal_expense"}
     assert (set(tools(GROUP)) | set(tools(ANNA))) - read == WRITE_TOOLS
 
 
@@ -97,18 +98,6 @@ def test_add_personal_owner_from_context(run, rows):
     run(BRUNO, "add_personal_expense", **NEW)
     (saved,) = rows()
     assert (saved.kind, saved.person.name, saved.share_a) == ("personal", "Bruno", None)
-
-
-def test_edit_changes_only_given_fields(run, rows, add):
-    run(GROUP, "edit_expense", expense_id=add(), amount=45, subcategory="Ristoranti e Bar")
-    (saved,) = rows()
-    assert (saved.amount, saved.share_a) == (Decimal("45.00"), Decimal("22.50"))
-    assert (saved.description, saved.person.name, saved.currency) == ("Eurospin", "Anna", "EUR")
-
-
-def test_edit_can_clear_description(run, rows, add):
-    run(GROUP, "edit_expense", expense_id=add(), description="")
-    assert rows()[0].description == ""
 
 
 def test_settlement(run, rows):
@@ -183,26 +172,6 @@ def test_check_names_the_bad_field(check, bad, message):
 def test_check_requires_date(check):
     with pytest.raises(InvalidWrite, match="occurred_on"):
         check(ANNA, "add_personal_expense", amount=5, subcategory="Hobby")
-
-
-def test_check_edit_scope(check, add):
-    shared, personal = add(), add(kind="personal", person="Anna")
-    assert check(GROUP, "edit_expense", expense_id=shared, amount=5)["amount"] == 5
-    assert check(ANNA, "edit_expense", expense_id=personal, amount=5)["amount"] == 5
-    for ctx, expense_id in ((ANNA, shared), (BRUNO, personal), (GROUP, personal)):
-        with pytest.raises(InvalidWrite, match="cannot be edited"):
-            check(ctx, "edit_expense", expense_id=expense_id, amount=5)
-    with pytest.raises(InvalidWrite, match="id"):
-        check(GROUP, "edit_expense", expense_id=999, amount=5)
-
-
-def test_check_edit_needs_a_change(check, add):
-    shared, personal = add(), add(kind="personal")
-    for args in ({}, {"amount": 20, "payer": "Anna", "occurred_on": "2026-12-26"}):
-        with pytest.raises(InvalidWrite, match="Nothing"):
-            check(GROUP, "edit_expense", expense_id=shared, **args)
-    with pytest.raises(InvalidWrite, match="payer"):
-        check(ANNA, "edit_expense", expense_id=personal, payer="Bruno")
 
 
 def test_check_keeps_description_on_one_line(check):

@@ -26,9 +26,7 @@ from expense_bot.db import (
 from expense_bot.queries import run_query
 from expense_bot.report import build_report
 
-WRITE_TOOLS = frozenset(
-    {"add_shared_expense", "add_personal_expense", "edit_expense", "add_settlement"}
-)
+WRITE_TOOLS = frozenset({"add_shared_expense", "add_personal_expense", "add_settlement"})
 
 Amount = Annotated[
     float, Field(gt=0, lt=MAX_AMOUNT, allow_inf_nan=False, description="Total, as a number")
@@ -50,12 +48,15 @@ class ChatContext:
         Kind of expense this chat records.
     person : str
         Name of the sender.
+    today : date
+        Day the message was sent, which can be before the day it is handled.
     cancelled : frozenset[str]
         Tool calls the person has just cancelled.
     """
 
     kind: Literal["shared", "personal"]
     person: str
+    today: date
     cancelled: frozenset[str] = frozenset()
 
 
@@ -76,36 +77,6 @@ def find_subcategory(session: Session, name: str) -> Subcategory | None:
 def find_person(session: Session, name: str) -> Person:
     """Return the person with this name, which must exist."""
     return session.scalars(select(Person).filter_by(name=name)).one()
-
-
-def convert_edit_args(session: Session, args: dict[str, Any]) -> dict[str, Any]:
-    """Translate cleaned ``edit_expense`` arguments to ``Expense`` attributes.
-
-    Parameters
-    ----------
-    session : Session
-        Used to find the subcategory and the payer.
-    args : dict[str, Any]
-        Arguments returned by `check_write`.
-
-    Returns
-    -------
-    dict[str, Any]
-        New value of each given attribute.
-    """
-    convert = {
-        "amount": ("amount", to_money),
-        "subcategory": ("subcategory", lambda name: find_subcategory(session, name)),
-        "payer": ("person", lambda name: find_person(session, name)),
-        "description": ("description", str),
-        "occurred_on": ("occurred_on", lambda day: date.fromisoformat(str(day))),
-        "currency": ("currency", str),
-    }
-    return {
-        attribute: function(args[name])
-        for name, (attribute, function) in convert.items()
-        if args.get(name) is not None
-    }
 
 
 def build_tools(
@@ -182,31 +153,6 @@ def build_tools(
         )
 
     @tool
-    def edit_expense(
-        expense_id: Annotated[int, Field(description="Id found with query_expenses")],
-        amount: Amount | None = None,
-        subcategory: Subcat | None = None,
-        payer: Payer | None = None,
-        occurred_on: Day | None = None,
-        description: Description | None = None,
-        currency: Currency | None = None,
-    ) -> str:
-        """Propose a change to a saved expense. Give only the fields that change."""
-        args = {
-            "amount": amount,
-            "subcategory": subcategory,
-            "payer": payer,
-            "occurred_on": occurred_on,
-            "description": description,
-            "currency": currency,
-        }
-        with Session(engine) as session, session.begin():
-            expense = session.get_one(Expense, expense_id)
-            for attribute, value in convert_edit_args(session, args).items():
-                setattr(expense, attribute, value)
-        return f"Saved changes to id {expense_id}"
-
-    @tool
     def add_settlement(
         payer: Annotated[str, Field(description="Name of the person who gives the money back")],
         amount: Amount,
@@ -243,16 +189,17 @@ def build_tools(
     def query_expenses(
         sql: Annotated[str, Field(description="One SQLite SELECT statement")],
     ) -> str:
-        """Read the expenses database, to answer questions or find an expense id."""
+        """Read the expenses database, to answer questions."""
         return run_query(settings, sql)
 
     @tool(response_format="content_and_artifact")
     def export_report(
+        runtime: ToolRuntime[ChatContext],
         since: Annotated[Day | None, Field(description="First day. Default: the 1st")] = None,
         until: Annotated[Day | None, Field(description="Last day. Default: today")] = None,
     ) -> tuple[str, str | None]:
         """Send the Excel file with shared expenses and paybacks of a period."""
-        last = until or settings.locale.today()
+        last = until or runtime.context.today
         first = since or last.replace(day=1)
         path = build_report(engine, settings, texts, first, last)
         if path is None:
@@ -260,15 +207,13 @@ def build_tools(
         return f"The file from {first} to {last} is being sent.", str(path)
 
     writes: list[BaseTool] = (
-        [add_shared_expense, edit_expense, add_settlement]
-        if kind == SHARED
-        else [add_personal_expense, edit_expense]
+        [add_shared_expense, add_settlement] if kind == SHARED else [add_personal_expense]
     )
     return [*writes, get_balance, query_expenses, export_report]
 
 
 def check_write(
-    engine: Engine, settings: Settings, ctx: ChatContext, tool: BaseTool, args: dict[str, Any]
+    engine: Engine, settings: Settings, tool: BaseTool, args: dict[str, Any]
 ) -> dict[str, Any]:
     """Check a write before a person sees it.
 
@@ -278,8 +223,6 @@ def check_write(
         The expenses database.
     settings : Settings
         Gives people and the default currency.
-    ctx : ChatContext
-        The chat that asks for the write.
     tool : BaseTool
         One of the write tools.
     args : dict[str, Any]
@@ -304,7 +247,7 @@ def check_write(
 
     if "description" in clean:
         clean["description"] = " ".join(clean["description"].split())
-    if "amount" in clean and not to_money(clean["amount"]):
+    if not to_money(clean["amount"]):
         raise InvalidWrite("Invalid arguments. amount: too small")
     names = settings.people.names
     if clean.get("payer", names[0]) not in names:
@@ -314,25 +257,4 @@ def check_write(
         if "subcategory" in clean and not find_subcategory(session, clean["subcategory"]):
             valid = "; ".join(session.scalars(select(Subcategory.name)))
             raise InvalidWrite(f"Unknown subcategory. Use one of: {valid}")
-        if tool.name == "edit_expense":
-            _check_edit(session, ctx, clean)
-        else:
-            clean.setdefault("currency", settings.locale.currency)
-    return clean
-
-
-def _check_edit(session: Session, ctx: ChatContext, args: dict[str, Any]) -> None:
-    """Check that this chat may edit the expense, and that something changes."""
-    expense = session.get(Expense, args["expense_id"])
-    if expense is None:
-        raise InvalidWrite("There is no expense with this id. Find it with query_expenses.")
-    if expense.kind != ctx.kind or (ctx.kind == PERSONAL and expense.person.name != ctx.person):
-        raise InvalidWrite(
-            "This expense cannot be edited in this chat. Shared expenses are edited in the "
-            "group, personal ones in their owner's private chat."
-        )
-    if ctx.kind == PERSONAL and "payer" in args:
-        raise InvalidWrite("A personal expense has no payer to change.")
-    new = convert_edit_args(session, args)
-    if all(getattr(expense, name) == value for name, value in new.items()):
-        raise InvalidWrite("Nothing would change.")
+    return {"currency": settings.locale.currency} | clean

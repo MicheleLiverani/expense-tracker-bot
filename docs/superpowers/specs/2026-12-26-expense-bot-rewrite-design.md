@@ -17,7 +17,7 @@ skills, a message log, and custom limits and logging. LangChain now provides mos
 ## Goals
 
 - Shared expenses in the group chat, personal expenses in each private chat.
-- Human approval for every insert and edit.
+- Human approval for everything the bot saves.
 - Balance, paybacks and the Excel report, as in the old bot.
 - Categories that always match the database.
 - An admin page for correcting data by hand.
@@ -54,14 +54,14 @@ ruled out because it pauses when idle and has no backups. Django was ruled out f
 
 ### Chats
 
-| Chat | New expenses are | Can edit | Can ask about |
-|---|---|---|---|
-| Group | always shared | shared expenses | everything |
-| Private chat | always personal, owned by that person | their own personal expenses | everything |
+| Chat | New expenses are | Can ask about |
+|---|---|---|
+| Group | always shared | everything |
+| Private chat | always personal, owned by that person | everything |
 
 The chat decides the kind, never the model. Only shared expenses count in the balance and
-the Excel report. Paybacks are recorded in the group only. Deleting is done only on the
-admin page.
+the Excel report. Paybacks are recorded in the group only. Saved entries are
+changed and deleted only on the admin page.
 
 ### Approval
 
@@ -80,7 +80,6 @@ Bot:  👥 CONDIVISA
   same way, then the message is handled normally. "No, it was 25" therefore produces a
   corrected card, because the agent sees the cancelled one in its history.
 - **Two expenses in one message** produce two cards, decided separately.
-- **Edit cards** show the old and new value of each changed field.
 - In the group, either person can tap the buttons.
 - A second tap on a card that is already decided changes nothing.
 - If saving fails, the card says it was not saved.
@@ -169,7 +168,6 @@ differ only in their tools:
 |---|---|---|---|
 | `add_shared_expense(amount, subcategory, payer, description, occurred_on, currency)` | yes | | yes |
 | `add_personal_expense(...)`, the same without payer | | yes | yes |
-| `edit_expense(expense_id, changed fields)` | yes | yes | yes |
 | `add_settlement(payer, amount, occurred_on, currency)` | yes | | yes |
 | `get_balance()` | yes | yes | |
 | `query_expenses(sql)` | yes | yes | |
@@ -191,11 +189,11 @@ imported from it. We write no graph of our own.
 2. **Trim** (`before_model`). Keeps the last `HISTORY_MESSAGES` (10) messages using `trim_messages`, starting on a
    human message so tool calls are never separated from their results. If the current turn
    alone is longer than that, nothing is cut.
-3. **System prompt** (`dynamic_prompt`). Fills in today's date, names, chat kind and the
+3. **System prompt** (`dynamic_prompt`). Fills in the date the message was sent, names, chat kind and the
    current categories.
 4. **`ModelCallLimitMiddleware`**, `MAX_MODEL_CALLS` (8) per message. **(call)**
-5. **Validate** (`wrap_tool_call`). Unknown subcategory or person, a bad date, a non-positive
-   amount, or an expense this chat may not edit returns an error with the valid options. The
+5. **Validate** (`wrap_tool_call`). Unknown subcategory or person, a bad date or a
+   non-positive amount returns an error with the valid options. The
    model retries, and no card is shown.
 6. **`HumanInTheLoopMiddleware`** with `interrupt_mode="per_call"` and only `approve` and
    `reject`. It must come after Validate.
@@ -231,7 +229,8 @@ Today is {today}. This is the {chat_kind} chat. Always answer in {language}, bri
 # What to do
 - A cost: call the add expense tool straight away. Do not ask for confirmation, because
   the app shows a card with buttons.
-- A correction to a saved expense: find its id with query_expenses, then call edit_expense.
+- A change to something already saved, or deleting it: you cannot do it. Say that it is done on
+  the admin page, and never add it a second time.
 - A correction to a cancelled proposal: propose it again with the correction.
 - Money passed between {person_a} and {person_b}: a payback, not an expense.
 - A question: use get_balance for who owes whom, query_expenses for anything else.
@@ -270,7 +269,7 @@ Today is {today}. This is the {chat_kind} chat. Always answer in {language}, bri
 -> add_settlement(payer="{person_b}", amount=100)
 
 "{person_b}: la spesa di ieri era 45, non 54"
--> query_expenses to find the id, then edit_expense(expense_id=..., amount=45)
+-> "Le spese già salvate si correggono dalla pagina di amministrazione."
 
 "{person_a}: quanto abbiamo speso di supermercato a novembre?"
 -> query_expenses, then one short sentence with the total

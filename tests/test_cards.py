@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from expense_bot.agent import Card
@@ -5,8 +7,9 @@ from expense_bot.cards import render_card
 from expense_bot.config import Settings
 from expense_bot.tools import ChatContext
 
-GROUP = ChatContext("shared", "Anna")
-ANNA = ChatContext("personal", "Anna")
+TODAY = date(2026, 12, 26)
+GROUP = ChatContext("shared", "Anna", TODAY)
+ANNA = ChatContext("personal", "Anna", TODAY)
 NEW = {
     "amount": 20.0,
     "subcategory": "Supermercato",
@@ -42,42 +45,6 @@ def test_card_without_description(render):
     assert lines[1] == "🛒 Supermercato"
 
 
-def test_edit_amount(render, add):
-    assert render(GROUP, "edit_expense", expense_id=add(), amount=45.0) == (
-        "✏️ MODIFICA · 👥 CONDIVISA\n🛒 Supermercato · Eurospin\n"
-        "20,00 EUR → 45,00 EUR\n👤 Anna 28,79 / 👤 Bruno 16,21"
-    )
-
-
-def test_edit_everything_else(render, add):
-    text = render(
-        GROUP,
-        "edit_expense",
-        expense_id=add(),
-        subcategory="Ristoranti e Bar",
-        description="Pizza",
-        occurred_on="2026-12-25",
-        payer="Bruno",
-    )
-    assert text.splitlines()[1:] == [
-        "🛒 Supermercato · Eurospin → 🍽️ Ristoranti e Bar · Pizza",
-        "26/12/2026 → 25/12/2026",
-        "pagato da 👤 Anna → pagato da 👤 Bruno",
-        "👤 Anna 10,00 / 👤 Bruno 10,00",
-    ]
-
-
-def test_edit_personal_has_no_shares(render, add):
-    text = render(ANNA, "edit_expense", expense_id=add(kind="personal"), amount=5.0)
-    assert text == ("✏️ MODIFICA · 🔒 PERSONALE\n🛒 Supermercato · Eurospin\n20,00 EUR → 5,00 EUR")
-
-
-def test_rendering_an_edit_saves_nothing(render, add, engine):
-    expense_id = add()
-    render(GROUP, "edit_expense", expense_id=expense_id, amount=45.0)
-    assert "20,00 EUR →" in render(GROUP, "edit_expense", expense_id=expense_id, amount=1.0)
-
-
 def test_settlement_card(render):
     text = render(
         GROUP,
@@ -88,6 +55,11 @@ def test_settlement_card(render):
         currency="EUR",
     )
     assert text == "🤝 RIMBORSO\n👤 Bruno → 👤 Anna\n1.234,50 EUR · 26/12/2026"
+
+
+def test_settlement_card_rounds_like_the_save(render):
+    args = {"payer": "Bruno", "occurred_on": "2026-12-26", "currency": "EUR"}
+    assert "10,13 EUR" in render(GROUP, "add_settlement", amount=10.125, **args)
 
 
 def test_format_is_configurable(render, env):

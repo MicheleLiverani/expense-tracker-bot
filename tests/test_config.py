@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -52,7 +52,13 @@ def test_required_values_and_paths(env, tmp_path):
     assert s.people.a.emoji == s.people.b.emoji == "👤"
     assert s.app.expenses_db == tmp_path / "expenses.db"
     assert s.app.conversations_db == tmp_path / "conversations.db"
-    assert isinstance(s.locale.today(), date)
+
+
+def test_local_day_follows_the_timezone(env):
+    moment = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+    assert Settings.from_env(env).locale.get_local_day(moment) == date(2027, 1, 1)
+    utc = Settings.from_env(env | {"TIMEZONE": "UTC"})
+    assert utc.locale.get_local_day(moment) == date(2026, 12, 31)
 
 
 def test_blank_optional_uses_default(env):

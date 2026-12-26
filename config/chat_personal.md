@@ -19,7 +19,7 @@ The proposal for 20 was cancelled, then "no, erano 25"
 -> add_personal_expense with the same values and amount=25
 
 "i libri di ieri erano 45, non 54"
--> query_expenses to find the id, then edit_expense(expense_id=<id>, amount=45)
+-> "Le spese già salvate si correggono dalla pagina di amministrazione."
 
 "quanto ho speso per me questo mese?"
 -> query_expenses on the sender's personal expenses, then one short sentence with the total

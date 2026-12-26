@@ -3,6 +3,7 @@
 import logging
 import shutil
 from contextlib import suppress
+from datetime import UTC, date, datetime
 from typing import Any
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -31,7 +32,9 @@ SAVE = "s"
 CANCEL = "c"
 
 
-def create_chat_context(settings: Settings, chat_id: int, user_id: int) -> ChatContext | None:
+def create_chat_context(
+    settings: Settings, chat_id: int, user_id: int, today: date
+) -> ChatContext | None:
     """Decide whether a message is accepted, and what it can do.
 
     Parameters
@@ -42,6 +45,8 @@ def create_chat_context(settings: Settings, chat_id: int, user_id: int) -> ChatC
         Where the message or tap comes from.
     user_id : int
         Who sent it.
+    today : date
+        Day it was sent.
 
     Returns
     -------
@@ -54,10 +59,10 @@ def create_chat_context(settings: Settings, chat_id: int, user_id: int) -> ChatC
         return None
     # The group is where both people see and record shared expenses.
     if chat_id == settings.telegram.group_id:
-        return ChatContext("shared", names[user_id])
+        return ChatContext("shared", names[user_id], today)
     # A private chat has the same id as the person, so nobody else reads the answers.
     if chat_id == user_id:
-        return ChatContext("personal", names[user_id])
+        return ChatContext("personal", names[user_id], today)
     # Any other chat, such as a second group, could show expenses to outsiders.
     return None
 
@@ -149,19 +154,25 @@ class Bot:
         chat, user = update.effective_chat, update.effective_user
         if chat is None or user is None:
             return None, None
-        ctx = create_chat_context(self._settings, chat.id, user.id)
+        # Messages wait on Telegram while the bot is off, so the clock can be a day ahead.
+        # For a tap this is the date of the card, which Telegram leaves out when it is old.
+        message = update.effective_message
+        sent = message.date if message else datetime.now(UTC)
+        today = self._settings.locale.get_local_day(sent)
+        ctx = create_chat_context(self._settings, chat.id, user.id, today)
         if ctx is None:  # a stranger, or a wrong id in the settings
             logger.info("Refused user %s in chat %s", user.id, chat.id)
         return chat, ctx
 
     async def _send_turn(self, chat: Chat, ctx: ChatContext, turn: Turn) -> None:
-        """Send the file, the answer and the new cards."""
-        if turn.report:
-            try:
-                with turn.report.open("rb") as file:
-                    await chat.send_document(file, filename=turn.report.name)
-            finally:
-                shutil.rmtree(turn.report.parent)
+        """Send the files, the answer and the new cards."""
+        try:
+            for report in turn.reports:
+                with report.open("rb") as file:
+                    await chat.send_document(file, filename=report.name)
+        finally:
+            for report in turn.reports:
+                shutil.rmtree(report.parent)
         size = MessageLimit.MAX_TEXT_LENGTH
         reply = turn.reply or ""
         for start in range(0, len(reply), size):

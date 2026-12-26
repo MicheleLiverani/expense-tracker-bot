@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -28,7 +28,7 @@ class FakeChat:
         self.files = []
 
     async def send_message(self, text, **options):
-        message = SimpleNamespace(text=text, buttons=options.pop("reply_markup", None))
+        message = SimpleNamespace(text=text, date=NOW, buttons=options.pop("reply_markup", None))
         message.options = options
 
         async def edit_text(text, reply_markup=None):
@@ -50,11 +50,14 @@ class FakeChat:
         return [message.text for message in self.sent]
 
 
-def written(chat, user, text):
+NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
+
+
+def written(chat, user, text, date=NOW):
     return SimpleNamespace(
         effective_chat=chat,
         effective_user=SimpleNamespace(id=user),
-        effective_message=SimpleNamespace(text=text),
+        effective_message=SimpleNamespace(text=text, date=date),
         callback_query=None,
     )
 
@@ -109,7 +112,7 @@ def saved(engine):
     ],
 )
 def test_access(settings, chat, user, kind, person):
-    ctx = create_chat_context(settings, chat, user)
+    ctx = create_chat_context(settings, chat, user, NOW.date())
     assert (ctx and ctx.kind, ctx and ctx.person) == (kind, person)
 
 
@@ -337,6 +340,47 @@ def test_report_sent_and_file_removed(play, add, tmp_path, monkeypatch):
     assert chat.files == [("spese_2026-12-01_2026-12-31.xlsx", b"PK")]
     assert chat.texts == ["Ecco."]
     assert not folder.exists()
+
+
+def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
+    add(occurred_on=date(2026, 11, 5))
+    add()
+    folders = [tmp_path / "first", tmp_path / "second"]
+    for folder in folders:
+        folder.mkdir()
+    unused = iter(folders)
+    monkeypatch.setattr("expense_bot.report.mkdtemp", lambda: str(next(unused)))
+    chat = FakeChat(ANNA)
+    november = ("export_report", {"since": "2026-11-01", "until": "2026-11-30"})
+    december = ("export_report", {"since": "2026-12-01", "until": "2026-12-31"})
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "excel di novembre e dicembre"), None)
+
+    # One after the other, so that both are in different steps of the same turn.
+    play(ScriptedModel(calls(november), calls(december), "Ecco."), scenario)
+    assert [name for name, _ in chat.files] == [
+        "spese_2026-11-01_2026-11-30.xlsx",
+        "spese_2026-12-01_2026-12-31.xlsx",
+    ]
+    assert not any(folder.exists() for folder in folders)
+
+
+def test_dates_follow_when_the_message_was_sent(play, add):
+    """A message can wait while the bot is off. 23:30 UTC is already the next day in Rome."""
+    add(occurred_on=date(2025, 3, 10))
+    chat = FakeChat(ANNA)
+    model = ScriptedModel(calls(("export_report", {})), "Ecco.")
+    sent = datetime(2025, 3, 14, 23, 30, tzinfo=UTC)
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "excel", date=sent), None)
+
+    play(model, scenario)
+    prompt = model.seen[0][0].content
+    assert "Today is 2025-03-15." in prompt
+    assert 'occurred_on="2025-03-14"' in prompt  # yesterday, in the examples
+    assert [name for name, _ in chat.files] == ["spese_2025-03-01_2025-03-15.xlsx"]
 
 
 def test_only_new_text_messages_are_handled():

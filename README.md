@@ -6,8 +6,8 @@ expense. Nothing is saved until one of you taps **Salva**.
 - **Group chat:** shared expenses, paybacks and the balance.
 - **Private chat:** your personal expenses. They never count in the balance or the Excel file.
 - Both of you can ask about everything, including each other's personal expenses.
-- To correct a proposal, write the correction. To fix a saved expense, ask the bot or use the
-  admin page.
+- To correct a proposal, write the correction. A saved expense can only be
+  changed on the admin page.
 
 ## Set up
 

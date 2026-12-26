@@ -48,7 +48,7 @@ class Turn:
 
     reply: str | None
     cards: list[Card]
-    report: Path | None
+    reports: list[Path]
 
 
 def build_model(settings: Settings) -> BaseChatModel:
@@ -176,7 +176,7 @@ class Conversation:
             if outcome is None:
                 raise
             logger.exception("The model failed after a decision")
-            return outcome, Turn(reply=self._error, cards=[], report=None)
+            return outcome, Turn(reply=self._error, cards=[], reports=[])
         new = [c for c in await self.get_open_cards(chat_id, ctx) if c.id not in open_before]
         return _find_outcome(messages, call_id) or "failed", _build_turn(messages, new)
 
@@ -228,16 +228,15 @@ def _build_turn(messages: list[AnyMessage], cards: list[Card]) -> Turn:
     """Collect what the messages after the last human one produced."""
     last = messages[-1]
     is_answer = isinstance(last, AIMessage) and not last.tool_calls
-    report = None
+    reports: list[Path] = []
     for message in reversed(messages):
         if isinstance(message, HumanMessage):
             break
-        # The file is deleted once sent, so it is never sent twice.
+        # Files are deleted once sent, so they are never sent twice.
         if (
             isinstance(message, ToolMessage)
             and message.artifact
             and Path(message.artifact).exists()
         ):
-            report = Path(message.artifact)
-            break
-    return Turn(reply=(last.text or None) if is_answer else None, cards=cards, report=report)
+            reports.insert(0, Path(message.artifact))
+    return Turn(reply=(last.text or None) if is_answer else None, cards=cards, reports=reports)

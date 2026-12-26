@@ -129,7 +129,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         # A cancelled write needs no check, and must be cancelled even if it is not valid now.
         if call["name"] not in WRITE_TOOLS or call["id"] in ctx.cancelled:
             return await handler(request)
-        args = check_write(engine, settings, ctx, tool, call["args"])
+        args = check_write(engine, settings, tool, call["args"])
         return await handler(request.override(tool_call={**call, "args": args}))
 
     return [
@@ -165,7 +165,6 @@ def build_prompt(engine: Engine, settings: Settings, ctx: ChatContext) -> str:
         The complete system prompt.
     """
     person_a, person_b = settings.people.names
-    today = settings.locale.today()
     with Session(engine) as session:
         categories = "\n".join(
             f"- {category.name}: {'; '.join(sub.name for sub in category.subcategories)}"
@@ -174,8 +173,8 @@ def build_prompt(engine: Engine, settings: Settings, ctx: ChatContext) -> str:
     values = {
         "person_a": person_a,
         "person_b": person_b,
-        "today": today.isoformat(),
-        "yesterday": (today - timedelta(days=1)).isoformat(),
+        "today": ctx.today.isoformat(),
+        "yesterday": (ctx.today - timedelta(days=1)).isoformat(),
         "language": settings.locale.language,
         "currency": settings.locale.currency,
         "categories": categories,

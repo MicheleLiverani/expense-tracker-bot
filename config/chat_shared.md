@@ -27,7 +27,7 @@ The proposal for 20 was cancelled, then "{person_a}: no, erano 25"
 -> get_balance(), then add_settlement with the full amount and the person who owed it as payer
 
 "{person_b}: la spesa di ieri era 45, non 54"
--> query_expenses to find the id, then edit_expense(expense_id=<id>, amount=45)
+-> "Le spese già salvate si correggono dalla pagina di amministrazione."
 
 "{person_a}: quanto abbiamo speso di supermercato a novembre?"
 -> query_expenses, then one short sentence with the total
