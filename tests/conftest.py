@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from expense_bot.config import Settings, load_texts
-from expense_bot.db import Expense, Subcategory, init_db, make_engine
+from expense_bot.db import Expense, Person, Subcategory, init_db, make_engine
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
 
@@ -38,7 +38,7 @@ def settings(env):
 
 @pytest.fixture
 def texts(settings):
-    return load_texts(settings.config_dir)
+    return load_texts(settings.app.config_dir)
 
 
 @pytest.fixture
@@ -63,6 +63,9 @@ def add(engine):
         } | fields
         with Session(engine) as session, session.begin():
             sub = session.scalars(select(Subcategory).filter_by(name=subcategory)).one()
+            values["person"] = session.scalars(
+                select(Person).filter_by(name=values["person"])
+            ).one()
             expense = Expense(amount=Decimal(amount), subcategory=sub, **values)
             session.add(expense)
             session.flush()

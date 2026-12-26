@@ -63,7 +63,11 @@ def check(engine, settings, tools):
 def rows(engine):
     def _rows(table=Expense):
         with Session(engine, expire_on_commit=False) as session:
-            return session.scalars(select(table)).all()
+            found = session.scalars(select(table)).all()
+            for row in found:
+                if hasattr(row, "person"):
+                    row.person.name  # noqa: B018 - load it before the session closes
+            return found
 
     return _rows
 
@@ -85,7 +89,7 @@ def test_add_shared(run, rows):
     result = run(GROUP, "add_shared_expense", **SHARED, description="Eurospin")
     assert result.status == "success"
     (saved,) = rows()
-    assert (saved.kind, saved.person, saved.currency) == ("shared", "Bruno", "EUR")
+    assert (saved.kind, saved.person.name, saved.currency) == ("shared", "Bruno", "EUR")
     assert (saved.amount, saved.share_a) == (Decimal("20.00"), Decimal("12.80"))
     assert (saved.description, saved.occurred_on) == ("Eurospin", date(2026, 12, 26))
 
@@ -93,14 +97,14 @@ def test_add_shared(run, rows):
 def test_add_personal_owner_from_context(run, rows):
     run(BRUNO, "add_personal_expense", **NEW)
     (saved,) = rows()
-    assert (saved.kind, saved.person, saved.share_a) == ("personal", "Bruno", None)
+    assert (saved.kind, saved.person.name, saved.share_a) == ("personal", "Bruno", None)
 
 
 def test_edit_changes_only_given_fields(run, rows, add):
     run(GROUP, "edit_expense", expense_id=add(), amount=45, subcategory="Ristoranti e Bar")
     (saved,) = rows()
     assert (saved.amount, saved.share_a) == (Decimal("45.00"), Decimal("22.50"))
-    assert (saved.description, saved.person, saved.currency) == ("Eurospin", "Anna", "EUR")
+    assert (saved.description, saved.person.name, saved.currency) == ("Eurospin", "Anna", "EUR")
 
 
 def test_edit_can_clear_description(run, rows, add):
@@ -111,7 +115,7 @@ def test_edit_can_clear_description(run, rows, add):
 def test_settlement(run, rows):
     run(GROUP, "add_settlement", payer="Bruno", amount=100, occurred_on="2026-12-26")
     (saved,) = rows(Settlement)
-    assert (saved.person, saved.amount, saved.currency) == ("Bruno", Decimal("100.00"), "EUR")
+    assert (saved.person.name, saved.amount, saved.currency) == ("Bruno", Decimal("100.00"), "EUR")
 
 
 def test_database_failure_is_error_message(run, rows, monkeypatch):

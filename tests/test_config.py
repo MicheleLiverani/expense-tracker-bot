@@ -18,25 +18,44 @@ READ_BY_COMPOSE = {"ADMIN_BIND", "ADMIN_PORT"}
 
 
 def test_defaults(env):
-    s = Settings.from_env(env)
-    assert (s.language, s.default_currency, s.timezone) == ("Italiano", "EUR", "Europe/Rome")
-    assert (s.history_messages, s.max_model_calls, s.max_message_chars) == (10, 8, 1000)
-    assert (s.sql_max_rows, s.sql_timeout_seconds) == (100, 5)
-    assert (s.decimal_separator, s.thousands_separator, s.date_format) == (",", ".", "%d/%m/%Y")
-    assert s.fallback_subcategory == "Spese Non Categorizzate"
-    assert s.income_category == "Entrate (Lorde)"
+    s = Settings.from_env({k: v for k, v in env.items() if k not in ("DATA_DIR", "CONFIG_DIR")})
+    assert (s.locale.language, s.locale.currency, s.locale.timezone) == (
+        "Italiano",
+        "EUR",
+        "Europe/Rome",
+    )
+    assert (s.locale.decimal_separator, s.locale.thousands_separator) == (",", ".")
+    assert s.locale.date_format == "%d/%m/%Y"
+    assert s.limits.model_dump() == {
+        "history_messages": 10,
+        "max_model_calls": 8,
+        "max_message_chars": 1000,
+        "sql_max_rows": 100,
+        "sql_timeout_seconds": 5,
+    }
+    assert (s.app.data_dir, s.app.config_dir) == (Path("/data"), Path("/config"))
+    assert (s.app.log_level, s.model.base_url) == ("INFO", None)
 
 
-def test_people_and_paths(env, tmp_path):
+def test_required_values_and_paths(env, tmp_path):
     s = Settings.from_env(env)
-    assert [(p.id, p.name) for p in s.people] == [(1, "Anna"), (2, "Bruno")]
-    assert s.expenses_db == tmp_path / "expenses.db"
-    assert s.conversations_db == tmp_path / "conversations.db"
-    assert isinstance(s.today(), date)
+    assert s.telegram.bot_token.get_secret_value() == "123:secret-token"
+    assert (s.telegram.group_id, s.model.name, s.admin.user) == (
+        -100,
+        "openrouter:vendor/model",
+        "admin",
+    )
+    assert (s.people.a.id, s.people.a.name) == (1, "Anna")
+    assert (s.people.b.id, s.people.b.name) == (2, "Bruno")
+    assert s.people.names == ("Anna", "Bruno")
+    assert s.people.a.emoji == s.people.b.emoji == "👤"
+    assert s.app.expenses_db == tmp_path / "expenses.db"
+    assert s.app.conversations_db == tmp_path / "conversations.db"
+    assert isinstance(s.locale.today(), date)
 
 
 def test_blank_optional_uses_default(env):
-    assert Settings.from_env(env | {"LANGUAGE": ""}).language == "Italiano"
+    assert Settings.from_env(env | {"LANGUAGE": ""}).locale.language == "Italiano"
 
 
 @pytest.mark.parametrize(
@@ -68,6 +87,13 @@ def test_missing_required_names_the_variable(env, name):
 def test_invalid_values_rejected(env, change):
     with pytest.raises(SystemExit):
         Settings.from_env(env | change)
+
+
+def test_all_problems_are_listed_at_once(env):
+    with pytest.raises(SystemExit) as error:
+        Settings.from_env({k: v for k, v in env.items() if k not in ("MODEL", "ADMIN_USER")})
+    assert "- MODEL:" in str(error.value)
+    assert "- ADMIN_USER:" in str(error.value)
 
 
 def test_error_does_not_show_values(env):

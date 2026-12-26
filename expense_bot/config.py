@@ -7,7 +7,7 @@ import os
 from collections.abc import Mapping
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, NoReturn, Self
+from typing import Annotated, Any, NoReturn, Self
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -25,56 +25,83 @@ from pydantic import (
 Secret = Annotated[SecretStr, Field(min_length=1)]
 
 
-class Person(BaseModel):
-    """One of the two people who share expenses.
-
-    Parameters
-    ----------
-    id : int
-        Telegram user id.
-    name : str
-        Name stored with expenses and shown on cards.
-    """
+class _Group(BaseModel):
+    """A group of settings. Each field names the env var it is read from."""
 
     model_config = ConfigDict(frozen=True)
 
+
+class TelegramSettings(_Group):
+    """The bot and the shared group."""
+
+    bot_token: Secret = Field(alias="TELEGRAM_BOT_TOKEN")
+    group_id: int = Field(alias="TELEGRAM_GROUP_ID")
+
+
+class PersonSettings(_Group):
+    """One of the two people who share expenses."""
+
     id: int
     name: str
+    emoji: str
 
 
-class Settings(BaseModel):
-    """Every setting, read from the env var with the same name in capitals."""
+class PeopleSettings(_Group):
+    """The two people. A is the reference: share factors are the part A owes."""
 
-    model_config = ConfigDict(frozen=True, alias_generator=str.upper, extra="ignore")
+    a_id: int = Field(alias="PERSON_A_ID")
+    a_name: str = Field(alias="PERSON_A_NAME")
+    a_emoji: str = Field("👤", alias="PERSON_A_EMOJI")
+    b_id: int = Field(alias="PERSON_B_ID")
+    b_name: str = Field(alias="PERSON_B_NAME")
+    b_emoji: str = Field("👤", alias="PERSON_B_EMOJI")
 
-    telegram_bot_token: Secret
-    telegram_group_id: int
-    person_a_id: int
-    person_a_name: str
-    person_b_id: int
-    person_b_name: str
-    model: str
-    admin_user: str
-    admin_password: Secret
-    admin_secret: Secret
+    @model_validator(mode="after")
+    def _two_different_people(self) -> Self:
+        if self.a_id == self.b_id or self.a_name == self.b_name:
+            raise ValueError("PERSON_A and PERSON_B must have different ids and names")
+        return self
 
-    model_base_url: str | None = None
-    language: str = "Italiano"
-    default_currency: str = Field("EUR", pattern="^[A-Z]{3}$")
-    timezone: str = "Europe/Rome"
-    decimal_separator: str = ","
-    thousands_separator: str = "."
-    date_format: str = "%d/%m/%Y"
-    history_messages: PositiveInt = 10
-    max_model_calls: PositiveInt = 8
-    max_message_chars: PositiveInt = 1000
-    sql_max_rows: PositiveInt = 100
-    sql_timeout_seconds: PositiveInt = 5
-    fallback_subcategory: str = "Spese Non Categorizzate"
-    income_category: str = "Entrate (Lorde)"
-    data_dir: Path = Path("/data")
-    config_dir: Path = Path("/config")
-    log_level: str = Field("INFO", pattern="^(DEBUG|INFO|WARNING|ERROR)$")
+    @property
+    def a(self) -> PersonSettings:
+        """The reference person."""
+        return PersonSettings(id=self.a_id, name=self.a_name, emoji=self.a_emoji)
+
+    @property
+    def b(self) -> PersonSettings:
+        """The other person."""
+        return PersonSettings(id=self.b_id, name=self.b_name, emoji=self.b_emoji)
+
+    @property
+    def names(self) -> tuple[str, str]:
+        """Both names, A first."""
+        return self.a_name, self.b_name
+
+
+class ModelSettings(_Group):
+    """The language model. Its API key is read by the provider package."""
+
+    name: str = Field(alias="MODEL")
+    base_url: str | None = Field(None, alias="MODEL_BASE_URL")
+
+
+class AdminSettings(_Group):
+    """Access to the admin page."""
+
+    user: str = Field(alias="ADMIN_USER")
+    password: Secret = Field(alias="ADMIN_PASSWORD")
+    secret: Secret = Field(alias="ADMIN_SECRET")
+
+
+class LocaleSettings(_Group):
+    """Language, currency, and how dates and amounts are written."""
+
+    language: str = Field("Italiano", alias="LANGUAGE")
+    currency: str = Field("EUR", alias="DEFAULT_CURRENCY", pattern="^[A-Z]{3}$")
+    timezone: str = Field("Europe/Rome", alias="TIMEZONE")
+    decimal_separator: str = Field(",", alias="DECIMAL_SEPARATOR")
+    thousands_separator: str = Field(".", alias="THOUSANDS_SEPARATOR")
+    date_format: str = Field("%d/%m/%Y", alias="DATE_FORMAT")
 
     @field_validator("timezone")
     @classmethod
@@ -85,11 +112,49 @@ class Settings(BaseModel):
             raise ValueError("unknown timezone") from error
         return value
 
-    @model_validator(mode="after")
-    def _two_different_people(self) -> Self:
-        if self.person_a_id == self.person_b_id or self.person_a_name == self.person_b_name:
-            raise ValueError("PERSON_A and PERSON_B must have different ids and names")
-        return self
+    def today(self) -> date:
+        """Return today's date in the configured timezone."""
+        return datetime.now(ZoneInfo(self.timezone)).date()
+
+
+class LimitSettings(_Group):
+    """Limits that keep conversations and queries small."""
+
+    history_messages: PositiveInt = Field(10, alias="HISTORY_MESSAGES")
+    max_model_calls: PositiveInt = Field(8, alias="MAX_MODEL_CALLS")
+    max_message_chars: PositiveInt = Field(1000, alias="MAX_MESSAGE_CHARS")
+    sql_max_rows: PositiveInt = Field(100, alias="SQL_MAX_ROWS")
+    sql_timeout_seconds: PositiveInt = Field(5, alias="SQL_TIMEOUT_SECONDS")
+
+
+class AppSettings(_Group):
+    """Folders and logging."""
+
+    data_dir: Path = Field(Path("/data"), alias="DATA_DIR")
+    config_dir: Path = Field(Path("/config"), alias="CONFIG_DIR")
+    log_level: str = Field("INFO", alias="LOG_LEVEL", pattern="^(DEBUG|INFO|WARNING|ERROR)$")
+
+    @property
+    def expenses_db(self) -> Path:
+        """File with expenses, paybacks, categories and people."""
+        return self.data_dir / "expenses.db"
+
+    @property
+    def conversations_db(self) -> Path:
+        """File with recent messages and open cards."""
+        return self.data_dir / "conversations.db"
+
+
+class Settings(_Group):
+    """Every setting, in groups."""
+
+    telegram: TelegramSettings
+    people: PeopleSettings
+    model: ModelSettings
+    admin: AdminSettings
+    locale: LocaleSettings
+    limits: LimitSettings
+    app: AppSettings
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> Self:
@@ -105,44 +170,17 @@ class Settings(BaseModel):
         Settings
             The validated settings.
         """
+        given = {name: value for name, value in env.items() if value.strip()}
         try:
-            return cls.model_validate({k: v for k, v in env.items() if v.strip()})
+            return cls.model_validate(dict.fromkeys(cls.model_fields, given))
         except ValidationError as error:
             _stop("Invalid configuration", error)
 
     @classmethod
     def variables(cls) -> set[str]:
         """Return the names of all env vars read here."""
-        return {name.upper() for name in cls.model_fields}
-
-    @property
-    def person_a(self) -> Person:
-        """The reference person: share factors are the part they owe."""
-        return Person(id=self.person_a_id, name=self.person_a_name)
-
-    @property
-    def person_b(self) -> Person:
-        """The other person."""
-        return Person(id=self.person_b_id, name=self.person_b_name)
-
-    @property
-    def people(self) -> tuple[Person, Person]:
-        """Both people, the reference person first."""
-        return self.person_a, self.person_b
-
-    @property
-    def expenses_db(self) -> Path:
-        """File with expenses, paybacks and categories."""
-        return self.data_dir / "expenses.db"
-
-    @property
-    def conversations_db(self) -> Path:
-        """File with recent messages and open cards."""
-        return self.data_dir / "conversations.db"
-
-    def today(self) -> date:
-        """Return today's date in the configured timezone."""
-        return datetime.now(ZoneInfo(self.timezone)).date()
+        groups: list[Any] = [group.annotation for group in cls.model_fields.values()]
+        return {field.alias for group in groups for field in group.model_fields.values()}
 
 
 class Texts(BaseModel):
@@ -192,7 +230,7 @@ def load_texts(config_dir: Path) -> Texts:
 def _stop(title: str, error: ValidationError) -> NoReturn:
     """Exit listing each problem, without the values, which may be secret."""
     problems = [
-        f"- {'.'.join(map(str, item['loc']))}: {item['msg']}".replace("- : ", "- ")
+        f"- {item['loc'][-1] if item['loc'] else title}: {item['msg']}"
         for item in error.errors(include_input=False, include_url=False)
     ]
     raise SystemExit("\n".join([title, *problems])) from None

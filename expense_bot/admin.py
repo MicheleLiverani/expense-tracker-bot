@@ -18,6 +18,7 @@ from expense_bot.db import (
     SHARED,
     Category,
     Expense,
+    Person,
     Settlement,
     Subcategory,
     make_engine,
@@ -34,9 +35,9 @@ class Login(AuthenticationBackend):
     """
 
     def __init__(self, settings: Settings) -> None:
-        super().__init__(settings.admin_secret.get_secret_value(), same_site="strict")
-        self._user = settings.admin_user
-        self._password = settings.admin_password.get_secret_value()
+        super().__init__(settings.admin.secret.get_secret_value(), same_site="strict")
+        self._user = settings.admin.user
+        self._password = settings.admin.password.get_secret_value()
 
     async def login(self, request: Request) -> bool:
         """Check the submitted form."""
@@ -73,14 +74,13 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
     Starlette
         App with the pages under ``/admin``.
     """
-    people = [person.name for person in settings.people]
+    people = settings.people.names
     money = {
         "amount": {"validators": [NumberRange(min=CENT)]},
         "currency": {
-            "default": settings.default_currency,
+            "default": settings.locale.currency,
             "validators": [Regexp("^[A-Z]{3}$")],
         },
-        "person": {"choices": people},
     }
 
     class ExpenseAdmin(ModelView, model=Expense):
@@ -107,8 +107,8 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             Expense.share_a: f"Share {people[0]}",
             Expense.share_b: f"Share {people[1]}",
         }
-        column_searchable_list = [Expense.description, Expense.person, Expense.kind]
-        column_sortable_list = [Expense.occurred_on, Expense.amount, Expense.person]
+        column_searchable_list = [Expense.description, Expense.kind]
+        column_sortable_list = [Expense.occurred_on, Expense.amount]
         column_default_sort = [(Expense.occurred_on, True), (Expense.id, True)]
         form_columns = [
             Expense.kind,
@@ -119,7 +119,7 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             Expense.person,
             Expense.subcategory,
         ]
-        form_overrides = {"kind": SelectField, "person": SelectField}
+        form_overrides = {"kind": SelectField}
         form_args = money | {
             "kind": {"choices": [SHARED, PERSONAL]},
             "description": {"validators": [Optional()]},
@@ -141,7 +141,6 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
         }
         column_default_sort = [(Settlement.occurred_on, True), (Settlement.id, True)]
         form_columns = column_list
-        form_overrides = {"person": SelectField}
         form_args = money
 
     class CategoryAdmin(ModelView, model=Category):
@@ -170,9 +169,21 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
         form_columns = [Subcategory.name, Subcategory.emoji, Subcategory.category]
         form_args = {"emoji": {"validators": [Optional()]}}
 
+    class PersonAdmin(ModelView, model=Person):
+        """Read-only, because people are set in the env file."""
+
+        name_plural = "People"
+        column_list = [Person.emoji, Person.name, Person.telegram_id]
+        column_labels = {
+            Person.emoji: "Emoji",
+            Person.name: "Name",
+            Person.telegram_id: "Telegram id",
+        }
+        can_create = can_edit = can_delete = False
+
     app = Starlette()
     admin = Admin(app, engine, title="Expenses", authentication_backend=Login(settings))
-    for view in (ExpenseAdmin, SettlementAdmin, CategoryAdmin, SubcategoryAdmin):
+    for view in (ExpenseAdmin, SettlementAdmin, CategoryAdmin, SubcategoryAdmin, PersonAdmin):
         admin.add_view(view)
     return app
 
@@ -181,7 +192,7 @@ def main() -> None:
     """Serve the admin page inside the container."""
     settings = Settings.from_env()
     app = create_app(settings, make_engine(settings))
-    uvicorn.run(app, host="0.0.0.0", port=8000, log_level=settings.log_level.lower())
+    uvicorn.run(app, host="0.0.0.0", port=8000, log_level=settings.app.log_level.lower())
 
 
 if __name__ == "__main__":

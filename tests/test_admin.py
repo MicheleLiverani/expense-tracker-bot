@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
 from expense_bot.admin import create_app
-from expense_bot.db import Category, Expense, Settlement, Subcategory
+from expense_bot.db import PERSON_A, PERSON_B, Category, Expense, Settlement, Subcategory
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def form(engine):
             "description": "",
             "amount": "20.00",
             "currency": "EUR",
-            "person": "Anna",
+            "person": str(PERSON_A),
             "subcategory": str(sub.id),
             "save": "Save",
         }
@@ -87,7 +87,7 @@ def test_edit_expense_recomputes(logged_in, engine, form, add):
 
 
 @pytest.mark.parametrize(
-    "bad", [{"amount": "0"}, {"kind": "other"}, {"person": "Carla"}, {"currency": "euro"}]
+    "bad", [{"amount": "0"}, {"kind": "other"}, {"person": "9"}, {"currency": "euro"}]
 )
 def test_invalid_expense_refused(logged_in, engine, form, bad):
     logged_in.post("/admin/expense/create", data=form | bad)
@@ -100,24 +100,38 @@ def test_can_delete_expense(logged_in, engine, add):
 
 
 def test_lists_and_details_open(logged_in, add):
-    pages = [f"/admin/{t}/list" for t in ("expense", "settlement", "category", "subcategory")]
+    pages = [
+        f"/admin/{t}/list" for t in ("expense", "settlement", "category", "subcategory", "person")
+    ]
     for page in [*pages, f"/admin/expense/details/{add()}"]:
         assert logged_in.get(page).status_code == 200, page
     assert "Eurospin" in logged_in.get("/admin/expense/list?search=eurosp").text
     assert "Eurospin" not in logged_in.get("/admin/expense/list?search=xyz").text
 
 
+def test_people_are_read_only(logged_in, engine):
+    assert "Bruno" in logged_in.get("/admin/person/list").text
+    for method, page in (("GET", "create"), ("POST", "create"), ("POST", "edit/1")):
+        assert logged_in.request(method, f"/admin/person/{page}").status_code == 403
+    assert logged_in.delete("/admin/person/delete?pks=1").status_code == 403
+
+
 def test_other_tables_can_be_edited(logged_in, engine):
     logged_in.post(
         "/admin/settlement/create",
-        data={"occurred_on": "2026-12-26", "amount": "5.00", "currency": "EUR", "person": "Bruno"},
+        data={
+            "occurred_on": "2026-12-26",
+            "amount": "5.00",
+            "currency": "EUR",
+            "person": str(PERSON_B),
+        },
     )
     logged_in.post(
         "/admin/category/create", data={"name": "Animali", "emoji": "🐈", "share_factor": "0.5"}
     )
     with Session(engine) as session:
         category = session.scalars(select(Category).filter_by(name="Animali")).one()
-        assert session.scalars(select(Settlement)).one().person == "Bruno"
+        assert session.scalars(select(Settlement)).one().person_id == PERSON_B
     logged_in.post(
         "/admin/subcategory/create",
         data={"name": "Veterinario", "emoji": "", "category": str(category.id)},

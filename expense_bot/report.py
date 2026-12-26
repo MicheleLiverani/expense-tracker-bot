@@ -11,7 +11,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from expense_bot.config import Settings, Texts
-from expense_bot.db import SHARED, Expense, Settlement
+from expense_bot.db import PERSON_A, PERSON_B, SHARED, Expense, Settlement
 
 PAID_BY_A = PatternFill("solid", fgColor="ADD8E6")
 PAID_BY_B = PatternFill("solid", fgColor="FFC0CB")
@@ -39,7 +39,7 @@ def build_report(
     Path or None
         The file, in its own temporary folder, or None when there is nothing to report.
     """
-    a, b = (person.name for person in settings.people)
+    a, b = settings.people.names
     sheets: defaultdict[str, list[Expense | Settlement]] = defaultdict(list)
     with Session(engine) as session:
         for table in (Expense, Settlement):
@@ -57,11 +57,14 @@ def build_report(
             sheet = book.create_sheet(currency)
             sheet.append([header.format(a=a, b=b) for header in texts.report_headers])
             for entry in sorted(entries, key=lambda e: (e.occurred_on, e.created_at)):
-                paid = [entry.amount if entry.person == name else 0 for name in (a, b)]
+                paid = [
+                    entry.amount if entry.person_id == person else 0
+                    for person in (PERSON_A, PERSON_B)
+                ]
                 sheet.append([*_details(entry, texts), *paid])
                 row = sheet[sheet.max_row]
                 for cell in row:
-                    cell.fill = PAID_BY_A if entry.person == a else PAID_BY_B
+                    cell.fill = PAID_BY_A if entry.person_id == PERSON_A else PAID_BY_B
                     if isinstance(entry, Settlement):
                         cell.font = BOLD
                     if cell.data_type == "f":  # text such as "=1+1" is not a formula

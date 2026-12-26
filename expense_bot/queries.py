@@ -31,14 +31,14 @@ def run_query(settings: Settings, sql: str) -> str:
     str
         A header and one line per row, or a message that starts with ``Error``.
     """
-    uri = f"{settings.expenses_db.absolute().as_uri()}?mode=ro"
-    deadline = monotonic() + settings.sql_timeout_seconds
+    uri = f"{settings.app.expenses_db.absolute().as_uri()}?mode=ro"
+    deadline = monotonic() + settings.limits.sql_timeout_seconds
     with closing(sqlite3.connect(uri, uri=True)) as connection:
         connection.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
         connection.set_progress_handler(lambda: monotonic() > deadline, _CHECK_EVERY)
         try:
             cursor = connection.execute(sql)
-            rows = cursor.fetchmany(settings.sql_max_rows + 1)
+            rows = cursor.fetchmany(settings.limits.sql_max_rows + 1)
         except sqlite3.Error as error:
             return f"Error: {error}"
     if cursor.description is None:
@@ -46,9 +46,9 @@ def run_query(settings: Settings, sql: str) -> str:
     if not rows:
         return "No rows"
     lines = [" | ".join(column[0] for column in cursor.description)]
-    lines += [" | ".join(map(str, row)) for row in rows[: settings.sql_max_rows]]
-    if len(rows) > settings.sql_max_rows:
-        lines.append(f"(truncated to {settings.sql_max_rows} rows)")
+    lines += [" | ".join(map(str, row)) for row in rows[: settings.limits.sql_max_rows]]
+    if len(rows) > settings.limits.sql_max_rows:
+        lines.append(f"(truncated to {settings.limits.sql_max_rows} rows)")
     return "\n".join(lines)
 
 

@@ -21,6 +21,7 @@ from expense_bot.db import (
     PERSONAL,
     SHARED,
     Expense,
+    Person,
     Settlement,
     Subcategory,
     balances,
@@ -83,13 +84,18 @@ def find_subcategory(session: Session, name: str) -> Subcategory | None:
     return session.scalars(select(Subcategory).filter_by(name=name)).one_or_none()
 
 
+def find_person(session: Session, name: str) -> Person:
+    """Return the person with this name, which must exist."""
+    return session.scalars(select(Person).filter_by(name=name)).one()
+
+
 def edit_values(session: Session, args: dict[str, Any]) -> dict[str, Any]:
     """Translate cleaned ``edit_expense`` arguments to ``Expense`` attributes.
 
     Parameters
     ----------
     session : Session
-        Used to find the subcategory.
+        Used to find the subcategory and the payer.
     args : dict[str, Any]
         Arguments returned by `check_write`.
 
@@ -101,7 +107,7 @@ def edit_values(session: Session, args: dict[str, Any]) -> dict[str, Any]:
     convert = {
         "amount": ("amount", to_money),
         "subcategory": ("subcategory", lambda name: find_subcategory(session, name)),
-        "payer": ("person", str),
+        "payer": ("person", lambda name: find_person(session, name)),
         "description": ("description", str),
         "occurred_on": ("occurred_on", lambda day: date.fromisoformat(str(day))),
         "currency": ("currency", str),
@@ -134,7 +140,7 @@ def build_tools(
     list[BaseTool]
         Write tools first, then read tools.
     """
-    default_currency = settings.default_currency
+    default_currency = settings.locale.currency
 
     def save_expense(
         kind: str,
@@ -148,7 +154,7 @@ def build_tools(
         with _saving(engine) as session:
             expense = Expense(
                 kind=kind,
-                person=person,
+                person=find_person(session, person),
                 amount=to_money(amount),
                 subcategory=find_subcategory(session, subcategory),
                 occurred_on=occurred_on,
@@ -222,7 +228,7 @@ def build_tools(
         with _saving(engine) as session:
             session.add(
                 Settlement(
-                    person=payer,
+                    person=find_person(session, payer),
                     amount=to_money(amount),
                     occurred_on=occurred_on,
                     currency=currency or default_currency,
@@ -233,9 +239,9 @@ def build_tools(
     @tool
     def get_balance() -> str:
         """Tell who owes whom, for each currency. Only shared expenses count."""
-        a, b = (person.name for person in settings.people)
+        a, b = settings.people.names
         with Session(engine) as session:
-            totals = balances(session, settings)
+            totals = balances(session)
         lines = [
             f"{b} owes {a} {total:.2f} {currency}"
             if total > 0
@@ -257,7 +263,7 @@ def build_tools(
         until: Annotated[Day | None, Field(description="Last day. Default: today")] = None,
     ) -> tuple[str, str | None]:
         """Send the Excel file with shared expenses and paybacks of a period."""
-        last = until or settings.today()
+        last = until or settings.locale.today()
         first = since or last.replace(day=1)
         path = build_report(engine, settings, texts, first, last)
         if path is None:
@@ -311,7 +317,7 @@ def check_write(
 
     if "amount" in clean and not to_money(clean["amount"]):
         raise InvalidWrite("Invalid arguments. amount: too small")
-    names = [person.name for person in settings.people]
+    names = settings.people.names
     if clean.get("payer", names[0]) not in names:
         raise InvalidWrite(f"Unknown payer. Use one of: {', '.join(names)}")
 
@@ -322,7 +328,7 @@ def check_write(
         if tool.name == "edit_expense":
             _check_edit(session, ctx, clean)
         else:
-            clean.setdefault("currency", settings.default_currency)
+            clean.setdefault("currency", settings.locale.currency)
     return clean
 
 
@@ -331,7 +337,7 @@ def _check_edit(session: Session, ctx: ChatContext, args: dict[str, Any]) -> Non
     expense = session.get(Expense, args["expense_id"])
     if expense is None:
         raise InvalidWrite("There is no expense with this id. Find it with query_expenses.")
-    if expense.kind != ctx.kind or (ctx.kind == PERSONAL and expense.person != ctx.person):
+    if expense.kind != ctx.kind or (ctx.kind == PERSONAL and expense.person.name != ctx.person):
         raise InvalidWrite(
             "This expense cannot be edited in this chat. Shared expenses are edited in the "
             "group, personal ones in their owner's private chat."

@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Connection,
     Engine,
@@ -32,6 +33,8 @@ from expense_bot.config import Settings
 
 SHARED = "shared"
 PERSONAL = "personal"
+PERSON_A = 1  # id of the reference person
+PERSON_B = 2
 CENT = Decimal("0.01")
 MONEY = Numeric(10, 2)
 FACTOR = Numeric(5, 4)
@@ -39,6 +42,21 @@ FACTOR = Numeric(5, 4)
 
 class Base(DeclarativeBase):
     """Base class of all tables."""
+
+
+class Person(Base):
+    """One of the two people, copied from the settings at every start."""
+
+    __tablename__ = "people"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger)
+    name: Mapped[str] = mapped_column(String(100))
+    emoji: Mapped[str] = mapped_column(String(16))
+
+    def __str__(self) -> str:
+        """Return the name, as shown in the admin page."""
+        return self.name
 
 
 class Category(Base):
@@ -91,7 +109,8 @@ class Expense(Base):
     description: Mapped[str] = mapped_column(String(200), default="")
     amount: Mapped[Decimal] = mapped_column(MONEY)
     currency: Mapped[str] = mapped_column(String(3))
-    person: Mapped[str] = mapped_column(String(100))
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    person: Mapped[Person] = relationship()
     subcategory_id: Mapped[int] = mapped_column(ForeignKey("subcategories.id"))
     subcategory: Mapped[Subcategory] = relationship(back_populates="expenses")
     share_factor: Mapped[Decimal | None] = mapped_column(FACTOR)
@@ -114,7 +133,8 @@ class Settlement(Base):
     occurred_on: Mapped[date]
     amount: Mapped[Decimal] = mapped_column(MONEY)
     currency: Mapped[str] = mapped_column(String(3))
-    person: Mapped[str] = mapped_column(String(100))
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    person: Mapped[Person] = relationship()
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     __table_args__ = (CheckConstraint("amount > 0", "settlement_amount_positive"),)
@@ -159,15 +179,13 @@ def _compute_shares(_: Mapper[Any], connection: Connection, expense: Expense) ->
     expense.share_a, expense.share_b = split(expense.amount, factor)
 
 
-def balances(session: Session, settings: Settings) -> dict[str, Decimal]:
+def balances(session: Session) -> dict[str, Decimal]:
     """Compute who owes whom, for each currency.
 
     Parameters
     ----------
     session : Session
         Open database session.
-    settings : Settings
-        Used to know who person A is.
 
     Returns
     -------
@@ -175,13 +193,12 @@ def balances(session: Session, settings: Settings) -> dict[str, Decimal]:
         Positive when B owes A, negative when A owes B. Settled currencies are left out.
     """
     totals: defaultdict[str, Decimal] = defaultdict(Decimal)
-    person_a = settings.person_a.name
     for expense in session.scalars(select(Expense).filter_by(kind=SHARED)):
-        owed = expense.share_b if expense.person == person_a else -(expense.share_a or 0)
+        owed = expense.share_b if expense.person_id == PERSON_A else -(expense.share_a or 0)
         totals[expense.currency] += owed or 0
     for payback in session.scalars(select(Settlement)):
         totals[payback.currency] += (
-            payback.amount if payback.person == person_a else -payback.amount
+            payback.amount if payback.person_id == PERSON_A else -payback.amount
         )
     return {currency: total for currency, total in sorted(totals.items()) if total}
 
@@ -199,7 +216,7 @@ def make_engine(settings: Settings) -> Engine:
     Engine
         Engine whose connections enforce foreign keys and use WAL mode.
     """
-    engine = create_engine(f"sqlite:///{settings.expenses_db}")
+    engine = create_engine(f"sqlite:///{settings.app.expenses_db}")
 
     @event.listens_for(engine, "connect")
     def _configure(connection: Any, _: Any) -> None:
@@ -210,20 +227,24 @@ def make_engine(settings: Settings) -> Engine:
 
 
 def init_db(engine: Engine, settings: Settings) -> None:
-    """Create the tables, and load the starter categories when there are none.
+    """Create the tables, update the people, and load starter categories if there are none.
 
     Parameters
     ----------
     engine : Engine
         The expenses database.
     settings : Settings
-        Gives the folder that contains ``seed.yaml``.
+        Gives the people and the folder that contains ``seed.yaml``.
     """
     Base.metadata.create_all(engine)
     with Session(engine) as session, session.begin():
+        for row_id, person in ((PERSON_A, settings.people.a), (PERSON_B, settings.people.b)):
+            session.merge(
+                Person(id=row_id, telegram_id=person.id, name=person.name, emoji=person.emoji)
+            )
         if session.scalar(select(func.count()).select_from(Category)):
             return
-        seed = yaml.safe_load((settings.config_dir / "seed.yaml").read_text(encoding="utf-8"))
+        seed = yaml.safe_load((settings.app.config_dir / "seed.yaml").read_text(encoding="utf-8"))
         session.add_all(
             Category(
                 name=item["category"],

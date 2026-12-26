@@ -22,6 +22,16 @@
 - Commit messages: one imperative line of at most 50 characters.
 - Tests use no network. Async tests call `asyncio.run(...)`, so no extra pytest plugin is needed.
 
+## Owner changes during the build
+
+These override anything below that disagrees.
+
+- No income: the `Entrate` category and `INCOME_CATEGORY` are gone.
+- No fallback subcategory: the agent always picks the closest existing one. `FALLBACK_SUBCATEGORY` and "Spese Non Categorizzate" are gone, which leaves 48 subcategories in 10 categories.
+- `Settings` is split into groups: `telegram`, `people`, `model`, `admin`, `locale`, `limits`, `app`. For example `settings.people.a.name`, `settings.locale.currency`, `settings.limits.history_messages`, `settings.app.conversations_db`.
+- Table `people` (rows `PERSON_A = 1`, `PERSON_B = 2`: telegram_id, name, emoji) is synced from the env file by `init_db`. Expenses and settlements link to it. Cards show each person's emoji before the name, from `PERSON_A_EMOJI` and `PERSON_B_EMOJI`, default 👤.
+- `check_write` returns cleaned arguments and raises `InvalidWrite`.
+
 ## Review Focus
 
 1. Both people tap Save, or one taps twice: exactly one expense is saved (Task 8).
@@ -391,16 +401,16 @@ def test_prompt_filled(...):          # today, names, language, all subcategorie
 def test_shared_card(...):
     assert render_card(...) == (
         "👥 CONDIVISA\n🛒 Supermercato · Eurospin\n"
-        "20,00 EUR · 26/12/2026 · pagato da Anna\nAnna 12,80 / Bruno 7,20")
+        "20,00 EUR · 26/12/2026 · pagato da 👤 Anna\n👤 Anna 12,80 / 👤 Bruno 7,20")
 def test_personal_card(...):          # personal header, no payer, no shares
 def test_card_without_description(...):   # no trailing " · "
 def test_edit_card(...):              # "20,00 → 45,00"; only changed fields, plus new shares
-def test_settlement_card(...):        # "Bruno → Anna", amount, date
+def test_settlement_card(...):        # "👤 Bruno → 👤 Anna", amount, date
 def test_thousands(...):              # 1234.5 -> "1.234,50"
 ```
 
 - [ ] **Step 2: Run** them. Expected: FAIL on import.
-- [ ] **Step 3: Implement.** Add `DECIMAL_SEPARATOR` (`,`), `THOUSANDS_SEPARATOR` (`.`) and `DATE_FORMAT` (`%d/%m/%Y`) to `Settings` and `.env.example`, since they depend on the language. Emojis come from the database.
+- [ ] **Step 3: Implement.** Separators and date format come from `settings.locale`. Emojis come from the database.
 - [ ] **Step 4: Run** the tests. Expected: PASS.
 - [ ] **Step 5: Commit** `Add approval cards`
 

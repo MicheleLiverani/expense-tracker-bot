@@ -2,21 +2,7 @@
 # After that, change them in the admin page.
 # share_factor is the part person A owes, from 0 to 1.
 categories:
-  # 1. ENTRATE (Nodi di partenza)
-  - category: Entrate (Lorde)
-    emoji: "💰"
-    share_factor: 1.0
-    subcategories:
-      - {name: Stipendio Base, emoji: "💵"}
-      - {name: Bonus e Premi, emoji: "🎁"}
-      - {name: Freelance e Side Hustle, emoji: "💻"}
-      - {name: Dividendi e Interessi, emoji: "🏦"}
-      - {name: Cedole, emoji: "🧾"}
-      - {name: Affitti Percepiti, emoji: "🏘️"}
-      - {name: Rimborsi Fiscali (es. 730), emoji: "💶"}
-      - {name: Regali e Cashback, emoji: "💸"}
-
-  # 2. TASSE E CONTRIBUTI (Trattenute prima del Netto)
+  # 1. TASSE E CONTRIBUTI (Trattenute prima del Netto)
   - category: Tasse e Contributi
     emoji: "🏛️"
     share_factor: 1.0
@@ -25,7 +11,7 @@ categories:
       - {name: Contributi Previdenziali (INPS/Cassa), emoji: "👴"}
       - {name: Ritenute d'Acconto, emoji: "📄"}
 
-  # 3. ABITAZIONE (Spese Fisse e Ricorrenti)
+  # 2. ABITAZIONE (Spese Fisse e Ricorrenti)
   - category: Spese di Casa (Fisse)
     emoji: "🏠"
     share_factor: 0.6398
@@ -39,7 +25,7 @@ categories:
       - {name: Tassa Rifiuti (TARI), emoji: "🗑️"}
       - {name: Assicurazione Casa/Capofamiglia, emoji: "🛡️"}
 
-  # 4. ABITAZIONE (Spese Straordinarie e Logistica)
+  # 3. ABITAZIONE (Spese Straordinarie e Logistica)
   - category: Spese di Casa (Variabili Una Tantum)
     emoji: "🛠️"
     share_factor: 0.6398
@@ -50,7 +36,7 @@ categories:
       - {name: Trasloco e Logistica, emoji: "📦"}
       - {name: Piccoli Lavori e Manutenzione Straordinaria, emoji: "🔧"}
 
-  # 5. SPESA E ALIMENTARI
+  # 4. SPESA E ALIMENTARI
   - category: Spesa e Alimentari
     emoji: "🛒"
     share_factor: 0.6398
@@ -60,7 +46,7 @@ categories:
       - {name: Mercato locale, emoji: "🥬"}
       - {name: Caffè e Snack fuori pasto, emoji: "☕"}
 
-  # 6. TRASPORTI E MOBILITÀ
+  # 5. TRASPORTI E MOBILITÀ
   - category: Trasporti e Mobilità
     emoji: "🚗"
     share_factor: 0.6398
@@ -73,7 +59,7 @@ categories:
       - {name: Bollo Auto, emoji: "📄"}
       - {name: Parcheggi e Pedaggi, emoji: "🅿️"}
 
-  # 7. TEMPO LIBERO E SVAGO (Discrezionali)
+  # 6. TEMPO LIBERO E SVAGO (Discrezionali)
   - category: Tempo Libero e Svago
     emoji: "🎉"
     share_factor: 0.5
@@ -85,7 +71,7 @@ categories:
       - {name: Abbonamenti Streaming (Netflix/Spotify), emoji: "📺"}
       - {name: Regali e Donazioni, emoji: "🎁"}
 
-  # 8. CURA PERSONALE, SALUTE E FITNESS
+  # 7. CURA PERSONALE, SALUTE E FITNESS
   - category: Cura Personale e Salute
     emoji: "💊"
     share_factor: 0.5
@@ -96,7 +82,7 @@ categories:
       - {name: Parrucchiere e Cosmetici, emoji: "💇"}
       - {name: Palestra e Attività Fisica, emoji: "🏋️"}
 
-  # 9. DEBITI E FINANZIAMENTI
+  # 8. DEBITI E FINANZIAMENTI
   - category: Debiti e Finanziamenti
     emoji: "💳"
     share_factor: 0.5
@@ -105,7 +91,7 @@ categories:
       - {name: Rimborsi Carte di Credito, emoji: "🧾"}
       - {name: Prestiti Studenteschi, emoji: "🎓"}
 
-  # 10. RISPARMI E INVESTIMENTI
+  # 9. RISPARMI E INVESTIMENTI
   - category: Risparmi e Investimenti
     emoji: "📈"
     share_factor: 0.5
@@ -116,11 +102,10 @@ categories:
       - {name: Risparmio per Obiettivi Specifici, emoji: "🎯"}
       - {name: Criptovalute, emoji: "🪙"}
 
-  # 11. VARIE E CUSCINETTO
+  # 10. VARIE E CUSCINETTO
   - category: Varie e Cuscinetto
     emoji: "🧩"
     share_factor: 0.5
     subcategories:
       - {name: Spese Varie/Imprevisti, emoji: "🧩"}
-      - {name: Spese Non Categorizzate, emoji: "❓"}
       - {name: Rimanenza non spesa (Surplus/Liquidità), emoji: "💧"}
