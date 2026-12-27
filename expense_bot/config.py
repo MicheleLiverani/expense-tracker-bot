@@ -83,6 +83,7 @@ class ModelSettings(_Group):
 
     name: str = Field(alias="MODEL")
     base_url: str | None = Field(None, alias="MODEL_BASE_URL")
+    temperature: float = Field(0, alias="MODEL_TEMPERATURE", ge=0, le=2)
 
     @field_validator("name")
     @classmethod

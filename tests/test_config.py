@@ -89,6 +89,7 @@ def test_missing_required_names_the_variable(env, name):
         {"MODEL": "openrouter/free"},
         {"MODEL": "openrouter:"},
         {"HISTORY_MESSAGES": "0"},
+        {"MODEL_TEMPERATURE": "-1"},
         {"PERSON_B_ID": "1"},
         {"PERSON_B_NAME": "Anna"},
     ],

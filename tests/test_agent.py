@@ -435,3 +435,6 @@ def test_build_model(env, monkeypatch):
     model = build_model(Settings.from_env(env))
     assert type(model).__name__ == "ChatOpenRouter"
     assert vars(model)["request_timeout"] == 60_000  # milliseconds
+    assert vars(model)["temperature"] == 0
+    warmer = build_model(Settings.from_env(env | {"MODEL_TEMPERATURE": "0.5"}))
+    assert vars(warmer)["temperature"] == 0.5

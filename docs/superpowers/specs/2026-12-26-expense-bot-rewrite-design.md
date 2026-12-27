@@ -320,6 +320,7 @@ Optional variables, with their defaults:
 | `LANGUAGE` | `Italiano` |
 | `DEFAULT_CURRENCY` | `EUR` |
 | `TIMEZONE` | `Europe/Rome` |
+| `MODEL_TEMPERATURE` | `0` |
 | `MODEL_TIMEOUT_SECONDS` | `60` |
 | `HISTORY_MESSAGES` | `10` |
 | `MAX_MODEL_CALLS` | `8` |
