@@ -2,8 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from langchain.tools import ToolRuntime, tool
 from langchain_core.tools import BaseTool
@@ -13,15 +12,17 @@ from sqlalchemy.orm import Session
 
 from expense_bot.config import Settings, Texts
 from expense_bot.db import (
-    CENT,
     MAX_AMOUNT,
     PERSONAL,
     SHARED,
     Expense,
+    Kind,
     Person,
     Settlement,
     Subcategory,
-    compute_balances,
+    compute_balance,
+    find_by_name,
+    to_money,
 )
 from expense_bot.queries import run_query
 from expense_bot.report import build_report
@@ -35,7 +36,6 @@ Subcat = Annotated[str, Field(description="Exact name from the list of subcatego
 Payer = Annotated[str, Field(description="Name of the person who paid")]
 Day = Annotated[date, Field(description="YYYY-MM-DD")]
 Description = Annotated[str, Field(max_length=200, description="Shop or short label")]
-Currency = Annotated[str, Field(pattern="^[A-Z]{3}$", description="Code such as USD")]
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,8 @@ class ChatContext:
 
     Parameters
     ----------
+    chat_id : int
+        Telegram chat id.
     kind : {"shared", "personal"}
         Kind of expense this chat records.
     person : str
@@ -54,7 +56,8 @@ class ChatContext:
         Tool calls the person has just cancelled.
     """
 
-    kind: Literal["shared", "personal"]
+    chat_id: int
+    kind: Kind
     person: str
     today: date
     cancelled: frozenset[str] = frozenset()
@@ -64,25 +67,10 @@ class InvalidWrite(Exception):
     """A write the model must correct. The message tells it how."""
 
 
-def to_money(amount: float) -> Decimal:
-    """Convert an amount from the model to cents precision."""
-    return Decimal(str(amount)).quantize(CENT, ROUND_HALF_UP)
-
-
-def find_subcategory(session: Session, name: str) -> Subcategory | None:
-    """Return the subcategory with exactly this name."""
-    return session.scalars(select(Subcategory).filter_by(name=name)).one_or_none()
-
-
-def find_person(session: Session, name: str) -> Person:
-    """Return the person with this name, which must exist."""
-    return session.scalars(select(Person).filter_by(name=name)).one()
-
-
-def build_tools(
-    engine: Engine, settings: Settings, texts: Texts, kind: Literal["shared", "personal"]
-) -> list[BaseTool]:
+def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) -> list[BaseTool]:
     """Build the tools for one kind of chat.
+
+    The write tools expect arguments that went through `check_write`.
 
     Parameters
     ----------
@@ -100,30 +88,27 @@ def build_tools(
     list[BaseTool]
         Write tools first, then read tools.
     """
-    default_currency = settings.locale.currency
 
     def save_expense(
-        kind: str,
+        kind: Kind,
         person: str,
         amount: float,
         subcategory: str,
         occurred_on: date,
         description: str,
-        currency: str | None,
     ) -> str:
         with Session(engine) as session, session.begin():
-            expense = Expense(
-                kind=kind,
-                person=find_person(session, person),
-                amount=to_money(amount),
-                subcategory=find_subcategory(session, subcategory),
-                occurred_on=occurred_on,
-                description=description,
-                currency=currency or default_currency,
+            session.add(
+                Expense(
+                    kind=kind,
+                    person=find_by_name(session, Person, person),
+                    amount=to_money(amount),
+                    subcategory=find_by_name(session, Subcategory, subcategory),
+                    occurred_on=occurred_on,
+                    description=description,
+                )
             )
-            session.add(expense)
-            session.flush()
-            return f"Saved with id {expense.id}"
+        return "Saved"
 
     @tool
     def add_shared_expense(
@@ -132,10 +117,9 @@ def build_tools(
         payer: Payer,
         occurred_on: Day,
         description: Description = "",
-        currency: Currency | None = None,
     ) -> str:
         """Propose a new shared expense. A person approves it before it is saved."""
-        return save_expense(SHARED, payer, amount, subcategory, occurred_on, description, currency)
+        return save_expense(SHARED, payer, amount, subcategory, occurred_on, description)
 
     @tool
     def add_personal_expense(
@@ -144,46 +128,38 @@ def build_tools(
         occurred_on: Day,
         runtime: ToolRuntime[ChatContext],
         description: Description = "",
-        currency: Currency | None = None,
     ) -> str:
         """Propose a new personal expense of the sender. They approve it before it is saved."""
         person = runtime.context.person
-        return save_expense(
-            PERSONAL, person, amount, subcategory, occurred_on, description, currency
-        )
+        return save_expense(PERSONAL, person, amount, subcategory, occurred_on, description)
 
     @tool
     def add_settlement(
         payer: Annotated[str, Field(description="Name of the person who gives the money back")],
         amount: Amount,
         occurred_on: Day,
-        currency: Currency | None = None,
     ) -> str:
         """Propose a payback from one person to the other. It is not an expense."""
         with Session(engine) as session, session.begin():
             session.add(
                 Settlement(
-                    person=find_person(session, payer),
+                    person=find_by_name(session, Person, payer),
                     amount=to_money(amount),
                     occurred_on=occurred_on,
-                    currency=currency or default_currency,
                 )
             )
         return "Saved"
 
     @tool
     def get_balance() -> str:
-        """Tell who owes whom, for each currency. Only shared expenses count."""
+        """Tell who owes whom. Only shared expenses count."""
         a, b = settings.people.names
         with Session(engine) as session:
-            totals = compute_balances(session)
-        lines = [
-            f"{b} owes {a} {total:.2f} {currency}"
-            if total > 0
-            else f"{a} owes {b} {-total:.2f} {currency}"
-            for currency, total in totals.items()
-        ]
-        return "\n".join(lines) or "Nobody owes anything"
+            balance = compute_balance(session)
+        if not balance:
+            return "Nobody owes anything"
+        debtor, creditor = (b, a) if balance > 0 else (a, b)
+        return f"{debtor} owes {creditor} {abs(balance):.2f} {settings.locale.currency}"
 
     @tool
     def query_expenses(
@@ -222,7 +198,7 @@ def check_write(
     engine : Engine
         The expenses database.
     settings : Settings
-        Gives people and the default currency.
+        Gives the two people.
     tool : BaseTool
         One of the write tools.
     args : dict[str, Any]
@@ -231,7 +207,7 @@ def check_write(
     Returns
     -------
     dict[str, Any]
-        Cleaned arguments, with defaults filled in.
+        Cleaned arguments.
 
     Raises
     ------
@@ -253,8 +229,9 @@ def check_write(
     if clean.get("payer", names[0]) not in names:
         raise InvalidWrite(f"Unknown payer. Use one of: {', '.join(names)}")
 
-    with Session(engine) as session:
-        if "subcategory" in clean and not find_subcategory(session, clean["subcategory"]):
-            valid = "; ".join(session.scalars(select(Subcategory.name)))
-            raise InvalidWrite(f"Unknown subcategory. Use one of: {valid}")
-    return {"currency": settings.locale.currency} | clean
+    if "subcategory" in clean:
+        with Session(engine) as session:
+            valid = session.scalars(select(Subcategory.name)).all()
+        if clean["subcategory"] not in valid:
+            raise InvalidWrite(f"Unknown subcategory. Use one of: {'; '.join(valid)}")
+    return clean

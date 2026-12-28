@@ -1,16 +1,13 @@
-import asyncio
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
 from telegram.error import TimedOut
 
-from expense_bot.agent import Conversation
 from expense_bot.config import Settings
 from expense_bot.db import Expense
 from expense_bot.telegram import Bot, create_chat_context, message_filter
@@ -76,15 +73,14 @@ def tapped(chat, user, message, button):
 
 
 @pytest.fixture
-def play(engine, settings, texts):
-    def _play(model, scenario, settings=settings):
-        async def run():
-            path = str(settings.app.conversations_db)
-            async with AsyncSqliteSaver.from_conn_string(path) as saver:
-                chat = Conversation(engine, settings, texts, model, saver)
-                return await scenario(Bot(engine, settings, texts, chat))
+def play(talk, engine, settings, texts):
+    """Run an async scenario against a Bot."""
 
-        return asyncio.run(run())
+    def _play(model, scenario, settings=settings):
+        async def with_bot(chat):
+            return await scenario(Bot(engine, settings, texts, chat))
+
+        return talk(model, with_bot, settings)
 
     return _play
 

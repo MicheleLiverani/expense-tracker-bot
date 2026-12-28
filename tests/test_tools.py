@@ -9,16 +9,12 @@ from sqlalchemy.orm import Session
 from expense_bot.db import Expense, Settlement, Subcategory
 from expense_bot.tools import (
     WRITE_TOOLS,
-    ChatContext,
     InvalidWrite,
     build_tools,
     check_write,
 )
+from tests.fakes import ANNA, BRUNO, GROUP
 
-TODAY = date(2026, 12, 26)
-GROUP = ChatContext("shared", "Anna", TODAY)
-ANNA = ChatContext("personal", "Anna", TODAY)
-BRUNO = ChatContext("personal", "Bruno", TODAY)
 NEW = {"amount": 20, "subcategory": "Supermercato", "occurred_on": "2026-12-26"}
 SHARED = NEW | {"payer": "Bruno"}
 
@@ -89,7 +85,7 @@ def test_add_shared(run, rows):
     result = run(GROUP, "add_shared_expense", **SHARED, description="Eurospin")
     assert result.status == "success"
     (saved,) = rows()
-    assert (saved.kind, saved.person.name, saved.currency) == ("shared", "Bruno", "EUR")
+    assert (saved.kind, saved.person.name) == ("shared", "Bruno")
     assert (saved.amount, saved.share_a) == (Decimal("20.00"), Decimal("12.80"))
     assert (saved.description, saved.occurred_on) == ("Eurospin", date(2026, 12, 26))
 
@@ -101,17 +97,18 @@ def test_add_personal_owner_from_context(run, rows):
 
 
 def test_settlement(run, rows):
-    run(GROUP, "add_settlement", payer="Bruno", amount=100, occurred_on="2026-12-26")
+    args = {"payer": "Bruno", "amount": 100, "occurred_on": "2026-12-26"}
+    run(GROUP, "add_settlement", **args)
     (saved,) = rows(Settlement)
-    assert (saved.person.name, saved.amount, saved.currency) == ("Bruno", Decimal("100.00"), "EUR")
+    assert (saved.person.name, saved.amount) == ("Bruno", Decimal("100.00"))
 
 
 def test_get_balance(run, add):
     assert "Nobody" in run(GROUP, "get_balance").content
     add()
     assert run(ANNA, "get_balance").content == "Bruno owes Anna 7.20 EUR"
-    add(person="Bruno", currency="USD")
-    assert "Anna owes Bruno 12.80 USD" in run(GROUP, "get_balance").content
+    add(person="Bruno")
+    assert run(GROUP, "get_balance").content == "Anna owes Bruno 5.60 EUR"
 
 
 def test_query(run, add):
@@ -134,7 +131,6 @@ def test_check_cleans_arguments(check):
         "payer": "Bruno",
         "occurred_on": "2026-12-26",
         "description": "",
-        "currency": "EUR",
     }
 
 
@@ -160,7 +156,6 @@ def test_check_lists_people(check):
         ({"amount": 1e30}, "amount"),
         ({"amount": "tanto"}, "amount"),
         ({"occurred_on": "2026-02-31"}, "occurred_on"),
-        ({"currency": "euro"}, "currency"),
         ({"description": "x" * 201}, "description"),
     ],
 )

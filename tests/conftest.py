@@ -1,14 +1,16 @@
+import asyncio
 import shutil
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy.orm import Session
 
+from expense_bot.agent import Conversation
 from expense_bot.config import Settings, load_texts
-from expense_bot.db import Expense, Person, Subcategory, init_db, make_engine
+from expense_bot.db import Expense, Person, Subcategory, find_by_name, init_db, make_engine
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
 
@@ -64,6 +66,21 @@ def engine(settings, seeded_db):
 
 
 @pytest.fixture
+def talk(engine, settings, texts):
+    """Run an async scenario against a Conversation stored in the test's data folder."""
+
+    def _talk(model, scenario, settings=settings):
+        async def run():
+            path = str(settings.app.conversations_db)
+            async with AsyncSqliteSaver.from_conn_string(path) as saver:
+                return await scenario(Conversation(engine, settings, texts, model, saver))
+
+        return asyncio.run(run())
+
+    return _talk
+
+
+@pytest.fixture
 def refuse_inserts(engine):
     """Make the database refuse every new expense."""
     with engine.begin() as connection:
@@ -77,20 +94,16 @@ def refuse_inserts(engine):
 def add(engine):
     """Save an expense and return its id. Defaults to 20 EUR shared, paid by Anna."""
 
-    def _add(amount="20.00", subcategory="Supermercato", **fields):
+    def _add(amount="20.00", subcategory="Supermercato", person="Anna", **fields):
         values = {
             "kind": "shared",
-            "person": "Anna",
-            "currency": "EUR",
             "description": "Eurospin",
             "occurred_on": date(2026, 12, 26),
         } | fields
         with Session(engine) as session, session.begin():
-            sub = session.scalars(select(Subcategory).filter_by(name=subcategory)).one()
-            values["person"] = session.scalars(
-                select(Person).filter_by(name=values["person"])
-            ).one()
-            expense = Expense(amount=Decimal(amount), subcategory=sub, **values)
+            sub = find_by_name(session, Subcategory, subcategory)
+            payer = find_by_name(session, Person, person)
+            expense = Expense(amount=Decimal(amount), subcategory=sub, person=payer, **values)
             session.add(expense)
             session.flush()
             return expense.id

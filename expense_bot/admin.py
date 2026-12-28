@@ -9,7 +9,7 @@ from sqlalchemy import Engine
 from starlette.applications import Starlette
 from starlette.requests import Request
 from wtforms import SelectField
-from wtforms.validators import NumberRange, Optional, Regexp
+from wtforms.validators import NumberRange, Optional
 
 from expense_bot.config import Settings
 from expense_bot.db import (
@@ -65,7 +65,7 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
     Parameters
     ----------
     settings : Settings
-        Gives credentials, people and the default currency.
+        Gives credentials and people.
     engine : Engine
         The expenses database.
 
@@ -74,111 +74,82 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
     Starlette
         App with the pages under ``/admin``.
     """
-    people = settings.people.names
-    money = {
-        "amount": {"validators": [NumberRange(min=CENT)]},
-        "currency": {
-            "default": settings.locale.currency,
-            "validators": [Regexp("^[A-Z]{3}$")],
-        },
-    }
+    a, b = settings.people.names
 
-    class ExpenseAdmin(ModelView, model=Expense):
-        name_plural = "Expenses"
-        column_list = [
-            Expense.occurred_on,
-            Expense.kind,
-            Expense.description,
-            Expense.amount,
-            Expense.currency,
-            Expense.person,
-            Expense.subcategory,
-            Expense.share_a,
-            Expense.share_b,
-        ]
+    class TableAdmin(ModelView):
+        """Labels and checks by column name, the same in every table."""
+
         column_labels = {
-            Expense.occurred_on: "Date",
-            Expense.kind: "Kind",
-            Expense.description: "Description",
-            Expense.amount: "Amount",
-            Expense.currency: "Currency",
-            Expense.person: "Paid by",
-            Expense.subcategory: "Subcategory",
-            Expense.share_a: f"Share {people[0]}",
-            Expense.share_b: f"Share {people[1]}",
+            "occurred_on": "Date",
+            "kind": "Kind",
+            "description": "Description",
+            "amount": "Amount",
+            "person": "Paid by",
+            "subcategory": "Subcategory",
+            "share_a": f"Share {a}",
+            "share_b": f"Share {b}",
+            "share_factor": f"Part {a} owes (0 to 1)",
+            "category": "Category",
+            "emoji": "Emoji",
+            "name": "Name",
+            "telegram_id": "Telegram id",
         }
-        column_searchable_list = [Expense.description, Expense.kind]
-        column_sortable_list = [Expense.occurred_on, Expense.amount]
-        column_default_sort = [(Expense.occurred_on, True), (Expense.id, True)]
+        form_args = {
+            "kind": {"choices": [SHARED, PERSONAL]},
+            "description": {"validators": [Optional()]},
+            "amount": {"validators": [NumberRange(min=CENT)]},
+            "share_factor": {"validators": [NumberRange(min=0, max=1)]},
+            "emoji": {"validators": [Optional()]},
+        }
+
+    class ExpenseAdmin(TableAdmin, model=Expense):
         form_columns = [
             Expense.kind,
             Expense.occurred_on,
             Expense.description,
             Expense.amount,
-            Expense.currency,
             Expense.person,
             Expense.subcategory,
         ]
         form_overrides = {"kind": SelectField}
-        form_args = money | {
-            "kind": {"choices": [SHARED, PERSONAL]},
-            "description": {"validators": [Optional()]},
-        }
-
-    class SettlementAdmin(ModelView, model=Settlement):
-        name_plural = "Settlements"
         column_list = [
+            Expense.occurred_on,
+            Expense.kind,
+            Expense.description,
+            Expense.amount,
+            Expense.person,
+            Expense.subcategory,
+            Expense.share_a,
+            Expense.share_b,
+        ]
+        column_searchable_list = [Expense.description, Expense.kind]
+        column_sortable_list = [Expense.occurred_on, Expense.amount]
+        column_default_sort = [(Expense.occurred_on, True), (Expense.id, True)]
+
+    class SettlementAdmin(TableAdmin, model=Settlement):
+        column_list = form_columns = [
             Settlement.occurred_on,
             Settlement.amount,
-            Settlement.currency,
             Settlement.person,
         ]
-        column_labels = {
-            Settlement.occurred_on: "Date",
-            Settlement.amount: "Amount",
-            Settlement.currency: "Currency",
-            Settlement.person: "Paid by",
-        }
         column_default_sort = [(Settlement.occurred_on, True), (Settlement.id, True)]
-        form_columns = column_list
-        form_args = money
 
-    class CategoryAdmin(ModelView, model=Category):
+    class CategoryAdmin(TableAdmin, model=Category):
         name_plural = "Categories"
         column_list = [Category.emoji, Category.name, Category.share_factor]
-        column_labels = {
-            Category.emoji: "Emoji",
-            Category.name: "Name",
-            Category.share_factor: f"Part {people[0]} owes (0 to 1)",
-        }
         form_columns = [Category.name, Category.emoji, Category.share_factor]
-        form_args = {
-            "emoji": {"validators": [Optional()]},
-            "share_factor": {"validators": [NumberRange(min=0, max=1)]},
-        }
 
-    class SubcategoryAdmin(ModelView, model=Subcategory):
+    class SubcategoryAdmin(TableAdmin, model=Subcategory):
         name_plural = "Subcategories"
         column_list = [Subcategory.emoji, Subcategory.name, Subcategory.category]
-        column_labels = {
-            Subcategory.emoji: "Emoji",
-            Subcategory.name: "Name",
-            Subcategory.category: "Category",
-        }
         column_searchable_list = [Subcategory.name]
         form_columns = [Subcategory.name, Subcategory.emoji, Subcategory.category]
-        form_args = {"emoji": {"validators": [Optional()]}}
 
-    class PersonAdmin(ModelView, model=Person):
+    class PersonAdmin(TableAdmin, model=Person):
         """Read-only, because people are set in the env file."""
 
         name_plural = "People"
         column_list = [Person.emoji, Person.name, Person.telegram_id]
-        column_labels = {
-            Person.emoji: "Emoji",
-            Person.name: "Name",
-            Person.telegram_id: "Telegram id",
-        }
         can_create = can_edit = can_delete = False
 
     app = Starlette()

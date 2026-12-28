@@ -3,13 +3,23 @@
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from expense_bot.agent import Card
 from expense_bot.config import Settings, Texts
-from expense_bot.db import PERSON_A, PERSON_B, PERSONAL, Person, Subcategory, split_amount
-from expense_bot.tools import ChatContext, find_person, to_money
+from expense_bot.db import (
+    PERSON_A,
+    PERSON_B,
+    PERSONAL,
+    Named,
+    Person,
+    Subcategory,
+    find_by_name,
+    split_amount,
+    to_money,
+)
+from expense_bot.tools import ChatContext
 
 
 def render_card(
@@ -37,25 +47,26 @@ def render_card(
     """
     args = card.args
     amount = to_money(args["amount"])
-    price = f"{_format_money(settings, amount)} {args['currency']}"
+    price = f"{_format_money(settings, amount)} {settings.locale.currency}"
     day = date.fromisoformat(args["occurred_on"]).strftime(settings.locale.date_format)
     with Session(engine) as session:
         people = [session.get_one(Person, id_) for id_ in (PERSON_A, PERSON_B)]
         if card.tool == "add_settlement":
             payer, payee = sorted(people, key=lambda person: person.name != args["payer"])
             line = texts.settlement_line.format(
-                payer=_format_person(payer), payee=_format_person(payee)
+                payer=_format_name(payer), payee=_format_name(payee)
             )
             return f"{texts.settlement}\n{line}\n{price} · {day}"
 
-        subcategory = session.scalars(select(Subcategory).filter_by(name=args["subcategory"])).one()
-        what = " · ".join(filter(None, [_format_subcategory(subcategory), args["description"]]))
+        subcategory = find_by_name(session, Subcategory, args["subcategory"])
+        what = " · ".join(filter(None, [_format_name(subcategory), args["description"]]))
         if ctx.kind == PERSONAL:
             return f"{texts.personal}\n{what}\n{price} · {day}"
 
-        paid_by = texts.paid_by.format(name=_format_person(find_person(session, args["payer"])))
+        payer = find_by_name(session, Person, args["payer"])
+        paid_by = texts.paid_by.format(name=_format_name(payer))
         shares = " / ".join(
-            f"{_format_person(person)} {_format_money(settings, share)}"
+            f"{_format_name(person)} {_format_money(settings, share)}"
             for person, share in zip(
                 people, split_amount(amount, subcategory.category.share_factor), strict=True
             )
@@ -63,12 +74,8 @@ def render_card(
         return f"{texts.shared}\n{what}\n{price} · {day} · {paid_by}\n{shares}"
 
 
-def _format_subcategory(subcategory: Subcategory) -> str:
-    return f"{subcategory.emoji} {subcategory.name}".strip()
-
-
-def _format_person(person: Person) -> str:
-    return f"{person.emoji} {person.name}"
+def _format_name(row: Named) -> str:
+    return f"{row.emoji} {row.name}".strip()
 
 
 def _format_money(settings: Settings, amount: Decimal) -> str:

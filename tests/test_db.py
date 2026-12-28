@@ -14,7 +14,8 @@ from expense_bot.db import (
     Person,
     Settlement,
     Subcategory,
-    compute_balances,
+    compute_balance,
+    find_by_name,
     init_db,
     split_amount,
 )
@@ -32,10 +33,6 @@ def shares(expense):
     return expense.share_factor, expense.share_a, expense.share_b
 
 
-def subcategory(session, name):
-    return session.scalars(select(Subcategory).filter_by(name=name)).one()
-
-
 def test_split_remainder_goes_to_b():
     assert split_amount(D("20.00"), D("0.6398")) == (D("12.80"), D("7.20"))
     assert split_amount(D("0.01"), D("0.5")) == (D("0.01"), D("0.00"))
@@ -44,11 +41,11 @@ def test_split_remainder_goes_to_b():
 def test_seed_once(engine, settings, session):
     count = select(func.count()).select_from(Subcategory)
     assert session.scalar(count) == 48
-    subcategory(session, "Supermercato").name = "Spesa"
+    find_by_name(session, Subcategory, "Supermercato").name = "Spesa"
     session.commit()
     init_db(engine, settings)
     assert session.scalar(count) == 48
-    assert subcategory(session, "Spesa").category.name == "Spesa e Alimentari"
+    assert find_by_name(session, Subcategory, "Spesa").category.name == "Spesa e Alimentari"
 
 
 def test_no_income_or_fallback_in_seed(session):
@@ -101,7 +98,7 @@ def test_category_factor_change_keeps_old_expense(session, add):
 
 def test_moving_subcategory_applies_new_factor(session, add):
     expense = session.get(Expense, add())
-    expense.subcategory = subcategory(session, "Ristoranti e Bar")
+    expense.subcategory = find_by_name(session, Subcategory, "Ristoranti e Bar")
     session.commit()
     assert shares(expense) == (D("0.5"), D("10.00"), D("10.00"))
 
@@ -120,26 +117,22 @@ def test_balance(session, add):
     add("20.00", "Supermercato", person="Anna")
     add("10.00", "Ristoranti e Bar", person="Bruno")
     add("99.00", kind="personal")
-    assert compute_balances(session) == {"EUR": D("2.20")}
+    assert compute_balance(session) == D("2.20")
 
-    payback = Settlement(
-        occurred_on=date(2026, 12, 27), amount=D("2.20"), currency="EUR", person_id=PERSON_B
-    )
+    payback = Settlement(occurred_on=date(2026, 12, 27), amount=D("2.20"), person_id=PERSON_B)
     session.add(payback)
     session.commit()
-    assert compute_balances(session) == {}
+    assert compute_balance(session) == 0
 
-    add("10.00", "Ristoranti e Bar", currency="USD", person="Bruno")
-    assert compute_balances(session) == {"USD": D("-5.00")}
+    add("10.00", "Ristoranti e Bar", person="Bruno")
+    assert compute_balance(session) == D("-5.00")
 
 
 @pytest.mark.parametrize("amount", ["0", "-5"])
 def test_non_positive_amount_rejected(session, add, amount):
     with pytest.raises(IntegrityError):
         add(amount)
-    session.add(
-        Settlement(occurred_on=date.today(), amount=D(amount), currency="EUR", person_id=PERSON_B)
-    )
+    session.add(Settlement(occurred_on=date.today(), amount=D(amount), person_id=PERSON_B))
     with pytest.raises(IntegrityError):
         session.commit()
 

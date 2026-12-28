@@ -6,7 +6,15 @@ from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
 from expense_bot.admin import create_app
-from expense_bot.db import PERSON_A, PERSON_B, Category, Expense, Settlement, Subcategory
+from expense_bot.db import (
+    PERSON_A,
+    PERSON_B,
+    Category,
+    Expense,
+    Settlement,
+    Subcategory,
+    find_by_name,
+)
 
 
 @pytest.fixture
@@ -31,13 +39,12 @@ def logged_in(client):
 @pytest.fixture
 def form(engine):
     with Session(engine) as session:
-        sub = session.scalars(select(Subcategory).filter_by(name="Supermercato")).one()
+        sub = find_by_name(session, Subcategory, "Supermercato")
         return {
             "kind": "shared",
             "occurred_on": "2026-12-26",
             "description": "",
             "amount": "20.00",
-            "currency": "EUR",
             "person": str(PERSON_A),
             "subcategory": str(sub.id),
             "save": "Save",
@@ -86,9 +93,7 @@ def test_edit_expense_recomputes(logged_in, engine, form, add):
     assert expenses(engine) == [("30.00", "19.19", "Coop")]
 
 
-@pytest.mark.parametrize(
-    "bad", [{"amount": "0"}, {"kind": "other"}, {"person": "9"}, {"currency": "euro"}]
-)
+@pytest.mark.parametrize("bad", [{"amount": "0"}, {"kind": "other"}, {"person": "9"}])
 def test_invalid_expense_refused(logged_in, engine, form, bad):
     logged_in.post("/admin/expense/create", data=form | bad)
     assert expenses(engine) == []
@@ -122,7 +127,6 @@ def test_other_tables_can_be_edited(logged_in, engine):
         data={
             "occurred_on": "2026-12-26",
             "amount": "5.00",
-            "currency": "EUR",
             "person": str(PERSON_B),
         },
     )
@@ -130,11 +134,11 @@ def test_other_tables_can_be_edited(logged_in, engine):
         "/admin/category/create", data={"name": "Animali", "emoji": "🐈", "share_factor": "0.5"}
     )
     with Session(engine) as session:
-        category = session.scalars(select(Category).filter_by(name="Animali")).one()
+        category = find_by_name(session, Category, "Animali")
         assert session.scalars(select(Settlement)).one().person_id == PERSON_B
     logged_in.post(
         "/admin/subcategory/create",
         data={"name": "Veterinario", "emoji": "", "category": str(category.id)},
     )
     with Session(engine) as session:
-        assert session.scalars(select(Subcategory).filter_by(name="Veterinario")).one()
+        assert find_by_name(session, Subcategory, "Veterinario")

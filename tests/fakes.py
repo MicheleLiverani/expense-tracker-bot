@@ -1,9 +1,17 @@
 import inspect
+from datetime import date
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+
+from expense_bot.tools import ChatContext
+
+TODAY = date(2026, 12, 26)
+GROUP = ChatContext(-100, "shared", "Anna", TODAY)
+ANNA = ChatContext(1, "personal", "Anna", TODAY)
+BRUNO = ChatContext(2, "personal", "Bruno", TODAY)
 
 
 class ScriptedModel(BaseChatModel):

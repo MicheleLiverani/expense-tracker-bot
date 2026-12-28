@@ -7,7 +7,7 @@ import os
 from collections.abc import Mapping
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, Any, NoReturn, Self
+from typing import Annotated, NoReturn, Self
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -185,12 +185,6 @@ class Settings(_Group):
             return cls.model_validate(dict.fromkeys(cls.model_fields, given))
         except ValidationError as error:
             _exit_with_problems("Invalid configuration", error)
-
-    @classmethod
-    def list_variables(cls) -> set[str]:
-        """Return the names of all env vars read here."""
-        groups: list[Any] = [group.annotation for group in cls.model_fields.values()]
-        return {field.alias for group in groups for field in group.model_fields.values()}
 
 
 class Texts(BaseModel):

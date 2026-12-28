@@ -14,8 +14,8 @@ from langgraph.types import Command, StateSnapshot
 from sqlalchemy import Engine
 
 from expense_bot.config import Settings, Texts
-from expense_bot.db import PERSONAL, SHARED
-from expense_bot.middleware import CANCELLED, build_middleware
+from expense_bot.db import PERSONAL, SHARED, Kind
+from expense_bot.middleware import CANCELLED, build_middleware, is_cancelled
 from expense_bot.tools import ChatContext, build_tools
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,8 @@ class Card:
     ----------
     id : str
         Identifies the card when a button is tapped.
+    call_id : str
+        The tool call that proposed the write.
     tool : str
         Name of the write tool.
     args : dict[str, Any]
@@ -38,6 +40,7 @@ class Card:
     """
 
     id: str
+    call_id: str
     tool: str
     args: dict[str, Any]
 
@@ -90,12 +93,12 @@ class Conversation:
     ) -> None:
         self._saver = saver
         self._error = texts.error
-        self._chats = {
+        self._chats: dict[int, Kind] = {
             settings.telegram.group_id: SHARED,
             settings.people.a.id: PERSONAL,
             settings.people.b.id: PERSONAL,
         }
-        self._agents: dict[str, Any] = {
+        self._agents: dict[Kind, Any] = {
             kind: create_agent(
                 model,
                 build_tools(engine, settings, texts, kind),
@@ -106,29 +109,33 @@ class Conversation:
             for kind in (SHARED, PERSONAL)
         }
 
-    async def get_open_cards(self, chat_id: int, ctx: ChatContext) -> list[Card]:
+    async def get_open_cards(self, ctx: ChatContext) -> list[Card]:
         """Return the cards of this chat that nobody has decided yet."""
-        return _extract_cards(await self._agents[ctx.kind].aget_state(_build_run_config(chat_id)))
+        state = await self._get_state(ctx.chat_id, ctx.kind)
+        return [
+            Card(
+                id=item.id,
+                call_id=item.value["tool_call_id"],
+                tool=item.value["name"],
+                args=item.value["args"],
+            )
+            for item in state.interrupts
+        ]
 
-    async def cancel_open_cards(self, chat_id: int, ctx: ChatContext) -> list[Card]:
+    async def cancel_open_cards(self, ctx: ChatContext) -> list[Card]:
         """Cancel every open card of this chat, and return them."""
-        state = await self._agents[ctx.kind].aget_state(_build_run_config(chat_id))
-        cards = {item.id: item.value["tool_call_id"] for item in state.interrupts}
-        if not cards:
-            return []
-        ctx = replace(ctx, cancelled=frozenset(cards.values()))
-        await self._run(chat_id, ctx, Command(resume=dict.fromkeys(cards, _REJECT)), "sync")
-        return _extract_cards(state)
+        cards = await self.get_open_cards(ctx)
+        if cards:
+            await self._resume(ctx, cards, approve=False)
+        return cards
 
-    async def answer_message(self, chat_id: int, ctx: ChatContext, text: str) -> Turn:
+    async def answer_message(self, ctx: ChatContext, text: str) -> Turn:
         """Handle a new message. Open cards must be cancelled first.
 
         Parameters
         ----------
-        chat_id : int
-            Telegram chat id.
         ctx : ChatContext
-            Kind of chat and sender.
+            The chat and the sender.
         text : str
             The message.
 
@@ -138,20 +145,18 @@ class Conversation:
             The answer, the new cards, or both.
         """
         content = f"{ctx.person}: {text}" if ctx.kind == SHARED else text
-        messages = await self._run(chat_id, ctx, {"messages": [HumanMessage(content)]}, "exit")
-        return _build_turn(messages, await self.get_open_cards(chat_id, ctx))
+        messages = await self._run(ctx, {"messages": [HumanMessage(content)]}, "exit")
+        return _build_turn(messages, await self.get_open_cards(ctx))
 
     async def decide_card(
-        self, chat_id: int, ctx: ChatContext, card_id: str, approve: bool
+        self, ctx: ChatContext, card_id: str, approve: bool
     ) -> tuple[Outcome, Turn] | None:
         """Save or cancel one card.
 
         Parameters
         ----------
-        chat_id : int
-            Telegram chat id.
         ctx : ChatContext
-            Kind of chat, and the person who decides.
+            The chat, and the person who decides.
         card_id : str
             The card.
         approve : bool
@@ -162,59 +167,57 @@ class Conversation:
         tuple[Outcome, Turn] or None
             What happened and what to show next, or None when the card is not open here.
         """
-        state = await self._agents[ctx.kind].aget_state(_build_run_config(chat_id))
-        open_before = {item.id: item.value["tool_call_id"] for item in state.interrupts}
-        if card_id not in open_before:
+        open_before = {card.id: card for card in await self.get_open_cards(ctx)}
+        card = open_before.get(card_id)
+        if card is None:
             return None
-        call_id = open_before[card_id]
-        if not approve:
-            ctx = replace(ctx, cancelled=frozenset({call_id}))
-        step = Command(resume={card_id: {"type": "approve"} if approve else _REJECT})
         try:
-            messages = await self._run(chat_id, ctx, step, "sync")
+            messages = await self._resume(ctx, [card], approve)
         except Exception:
             # The card may be decided even if the model failed afterwards.
-            state = await self._agents[ctx.kind].aget_state(_build_run_config(chat_id))
-            outcome = _find_outcome(state.values["messages"], call_id)
+            state = await self._get_state(ctx.chat_id, ctx.kind)
+            outcome = _find_outcome(state.values["messages"], card.call_id)
             if outcome is None:
                 raise
             logger.exception("The model failed after a decision")
             return outcome, Turn(reply=self._error, cards=[], reports=[])
-        new = [c for c in await self.get_open_cards(chat_id, ctx) if c.id not in open_before]
-        return _find_outcome(messages, call_id) or "failed", _build_turn(messages, new)
+        new = [c for c in await self.get_open_cards(ctx) if c.id not in open_before]
+        return _find_outcome(messages, card.call_id) or "failed", _build_turn(messages, new)
 
     async def compact_storage(self) -> None:
         """Drop old steps from storage, keeping recent messages and open cards."""
         for chat_id, kind in self._chats.items():
-            agent, config = self._agents[kind], _build_run_config(chat_id)
-            state = await agent.aget_state(config)
+            state = await self._get_state(chat_id, kind)
             messages = state.values.get("messages")
             if messages and not state.interrupts:
                 await self._saver.adelete_thread(str(chat_id))
-                await agent.aupdate_state(config, {"messages": messages}, as_node="__start__")
+                await self._agents[kind].aupdate_state(
+                    _build_run_config(chat_id), {"messages": messages}, as_node="__start__"
+                )
+
+    async def _get_state(self, chat_id: int, kind: Kind) -> StateSnapshot:
+        return await self._agents[kind].aget_state(_build_run_config(chat_id))
+
+    async def _resume(self, ctx: ChatContext, cards: list[Card], approve: bool) -> list[AnyMessage]:
+        """Continue after the same decision on each card."""
+        decision = {"type": "approve"} if approve else {"type": "reject", "message": CANCELLED}
+        if not approve:
+            ctx = replace(ctx, cancelled=frozenset(card.call_id for card in cards))
+        step = Command(resume={card.id: decision for card in cards})
+        return await self._run(ctx, step, "sync")
 
     async def _run(
-        self, chat_id: int, ctx: ChatContext, step: Any, durability: Literal["sync", "exit"]
+        self, ctx: ChatContext, step: Any, durability: Literal["sync", "exit"]
     ) -> list[AnyMessage]:
         """Run the agent. "sync" stores every step, so a restart cannot repeat a save."""
         result = await self._agents[ctx.kind].ainvoke(
-            step, _build_run_config(chat_id), context=ctx, durability=durability
+            step, _build_run_config(ctx.chat_id), context=ctx, durability=durability
         )
         return result["messages"]
 
 
-_REJECT = {"type": "reject", "message": CANCELLED}
-
-
 def _build_run_config(chat_id: int) -> dict[str, Any]:
     return {"configurable": {"thread_id": str(chat_id)}}
-
-
-def _extract_cards(state: StateSnapshot) -> list[Card]:
-    return [
-        Card(id=item.id, tool=item.value["name"], args=item.value["args"])
-        for item in state.interrupts
-    ]
 
 
 def _find_outcome(messages: list[AnyMessage], tool_call_id: str) -> Outcome | None:
@@ -223,7 +226,7 @@ def _find_outcome(messages: list[AnyMessage], tool_call_id: str) -> Outcome | No
         if isinstance(message, ToolMessage) and message.tool_call_id == tool_call_id:
             if message.status == "success":
                 return "saved"
-            return "cancelled" if CANCELLED in str(message.content) else "failed"
+            return "cancelled" if is_cancelled(message) else "failed"
     return None
 
 

@@ -22,7 +22,7 @@ from telegram.ext import (
 from expense_bot.agent import Conversation, Turn, build_model
 from expense_bot.cards import render_card
 from expense_bot.config import Settings, Texts, load_texts
-from expense_bot.db import make_engine
+from expense_bot.db import PERSONAL, SHARED, make_engine
 from expense_bot.tools import ChatContext
 
 logger = logging.getLogger(__name__)
@@ -59,10 +59,10 @@ def create_chat_context(
         return None
     # The group is where both people see and record shared expenses.
     if chat_id == settings.telegram.group_id:
-        return ChatContext("shared", names[user_id], today)
+        return ChatContext(chat_id, SHARED, names[user_id], today)
     # A private chat has the same id as the person, so nobody else reads the answers.
     if chat_id == user_id:
-        return ChatContext("personal", names[user_id], today)
+        return ChatContext(chat_id, PERSONAL, names[user_id], today)
     # Any other chat, such as a second group, could show expenses to outsiders.
     return None
 
@@ -93,41 +93,40 @@ class Bot:
 
     async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Cancel open cards, then answer a new message."""
-        chat, ctx = self._check_access(update)
+        access = self._check_access(update)
         message = update.effective_message
-        if chat is None or ctx is None or message is None or not message.text:
+        if access is None or message is None or not message.text:
             return
+        chat, ctx = access
         limit = self._settings.limits.max_message_chars
         if len(message.text) > limit:
             await chat.send_message(self._texts.too_long.format(max=limit))
             return
-        for card in await self._conversation.cancel_open_cards(chat.id, ctx):
+        for card in await self._conversation.cancel_open_cards(ctx):
             if sent := self._sent.pop(card.id, None):
                 with suppress(TelegramError):
                     await sent.edit_text(f"{sent.text}\n\n{self._texts.cancelled}")
-        await self._send_turn(
-            chat, ctx, await self._conversation.answer_message(chat.id, ctx, message.text)
-        )
+        turn = await self._conversation.answer_message(ctx, message.text)
+        await self._send_turn(chat, ctx, turn)
 
     async def on_tap(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Save or cancel a card."""
-        chat, ctx = self._check_access(update)
+        access = self._check_access(update)
         query = update.callback_query
-        if chat is None or ctx is None or query is None or not query.data:
+        if access is None or query is None or not query.data:
             return
+        chat, ctx = access
         action, card_id = query.data.split(":", 1)
-        result = await self._conversation.decide_card(chat.id, ctx, card_id, approve=action == SAVE)
+        result = await self._conversation.decide_card(ctx, card_id, approve=action == SAVE)
         self._sent.pop(card_id, None)
         # Telegram refuses answers to old taps. The decision counts anyway.
+        with suppress(TelegramError):
+            await query.answer(None if result else self._texts.already_decided)
         if result is None:
-            with suppress(TelegramError):
-                await query.answer(self._texts.already_decided)
             with suppress(TelegramError):
                 await query.edit_message_reply_markup(None)
             return
         outcome, turn = result
-        with suppress(TelegramError):
-            await query.answer()
         mark = {
             "saved": self._texts.saved,
             "cancelled": self._texts.cancelled,
@@ -145,15 +144,15 @@ class Bot:
         logger.error("Update failed", exc_info=context.error)
         if update is None:
             return
-        chat, ctx = self._check_access(update)
-        if chat is not None and ctx is not None:
+        if access := self._check_access(update):
+            chat, _ = access
             await chat.send_message(self._texts.error)
 
-    def _check_access(self, update: Any) -> tuple[Chat | None, ChatContext | None]:
+    def _check_access(self, update: Any) -> tuple[Chat, ChatContext] | None:
         """Return the chat and its context, or None when access is refused."""
         chat, user = update.effective_chat, update.effective_user
         if chat is None or user is None:
-            return None, None
+            return None
         # Messages wait on Telegram while the bot is off, so the clock can be a day ahead.
         # For a tap this is the date of the card, which Telegram leaves out when it is old.
         message = update.effective_message
@@ -162,6 +161,7 @@ class Bot:
         ctx = create_chat_context(self._settings, chat.id, user.id, today)
         if ctx is None:  # a stranger, or a wrong id in the settings
             logger.info("Refused user %s in chat %s", user.id, chat.id)
+            return None
         return chat, ctx
 
     async def _send_turn(self, chat: Chat, ctx: ChatContext, turn: Turn) -> None:

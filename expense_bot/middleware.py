@@ -38,6 +38,11 @@ INTERRUPTED = "Interrupted. Check with query_expenses whether it was saved."
 logger = logging.getLogger(__name__)
 
 
+def is_cancelled(result: ToolMessage) -> bool:
+    """Tell whether a tool call ended because a person cancelled it."""
+    return CANCELLED in str(result.content)
+
+
 @before_model(can_jump_to=["end"])
 def stop_after_decision(state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
     """End the run once people have decided, because the card already shows the result."""
@@ -46,7 +51,7 @@ def stop_after_decision(state: AgentState, runtime: Runtime) -> dict[str, Any] |
         if not isinstance(message, ToolMessage):
             break
         results.append(message)
-    cancelled = any(CANCELLED in str(m.content) for m in results)
+    cancelled = any(map(is_cancelled, results))
     all_saved = all(m.name in WRITE_TOOLS and m.status == "success" for m in results)
     return {"jump_to": "end"} if results and (cancelled or all_saved) else None
 

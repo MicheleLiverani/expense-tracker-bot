@@ -1,9 +1,8 @@
 """Tables, share calculation, balance and first-start seeding."""
 
-from collections import defaultdict
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from sqlalchemy import (
@@ -25,14 +24,16 @@ from sqlalchemy.orm import (
     Mapped,
     Mapper,
     Session,
+    declared_attr,
     mapped_column,
     relationship,
 )
 
 from expense_bot.config import Settings
 
-SHARED = "shared"
-PERSONAL = "personal"
+Kind = Literal["shared", "personal"]
+SHARED: Kind = "shared"
+PERSONAL: Kind = "personal"
 PERSON_A = 1  # id of the reference person
 PERSON_B = 2
 CENT = Decimal("0.01")
@@ -45,29 +46,33 @@ class Base(DeclarativeBase):
     """Base class of all tables."""
 
 
-class Person(Base):
-    """One of the two people, copied from the settings at every start."""
+class Named:
+    """Columns of the tables whose rows are shown by name."""
 
-    __tablename__ = "people"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    telegram_id: Mapped[int] = mapped_column(BigInteger)
     name: Mapped[str] = mapped_column(String(100))
-    emoji: Mapped[str] = mapped_column(String(16))
+    emoji: Mapped[str] = mapped_column(String(16), default="")
 
     def __str__(self) -> str:
         """Return the name, as shown in the admin page."""
         return self.name
 
 
-class Category(Base):
+class Person(Named, Base):
+    """One of the two people, copied from the settings at every start."""
+
+    __tablename__ = "people"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger)
+
+
+class Category(Named, Base):
     """A group of subcategories that are split in the same way."""
 
     __tablename__ = "categories"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
-    emoji: Mapped[str] = mapped_column(String(16), default="")
     share_factor: Mapped[Decimal] = mapped_column(FACTOR)
     subcategories: Mapped[list["Subcategory"]] = relationship(
         back_populates="category", passive_deletes="all"
@@ -75,49 +80,47 @@ class Category(Base):
 
     __table_args__ = (CheckConstraint("share_factor BETWEEN 0 AND 1", "factor_in_range"),)
 
-    def __str__(self) -> str:
-        """Return the name, as shown in the admin page."""
-        return self.name
 
-
-class Subcategory(Base):
+class Subcategory(Named, Base):
     """The label given to an expense."""
 
     __tablename__ = "subcategories"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
-    emoji: Mapped[str] = mapped_column(String(16), default="")
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
     category: Mapped[Category] = relationship(back_populates="subcategories")
     expenses: Mapped[list["Expense"]] = relationship(
         back_populates="subcategory", passive_deletes="all"
     )
 
-    def __str__(self) -> str:
-        """Return the name, as shown in the admin page."""
-        return self.name
+
+class Entry:
+    """Columns that expenses and paybacks have in common."""
+
+    id: Mapped[int] = mapped_column(primary_key=True, sort_order=-1)
+    occurred_on: Mapped[date]
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    @declared_attr
+    def person(cls) -> Mapped[Person]:  # noqa: D102 - the admin forms would show a docstring
+        return relationship()
 
 
-class Expense(Base):
+class Expense(Entry, Base):
     """A shared or personal expense. The share columns are always computed."""
 
     __tablename__ = "expenses"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(8))
-    occurred_on: Mapped[date]
     description: Mapped[str] = mapped_column(String(200), default="")
-    amount: Mapped[Decimal] = mapped_column(MONEY)
-    currency: Mapped[str] = mapped_column(String(3))
-    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
-    person: Mapped[Person] = relationship()
     subcategory_id: Mapped[int] = mapped_column(ForeignKey("subcategories.id"))
     subcategory: Mapped[Subcategory] = relationship(back_populates="expenses")
     share_factor: Mapped[Decimal | None] = mapped_column(FACTOR)
     share_a: Mapped[Decimal | None] = mapped_column(MONEY)
     share_b: Mapped[Decimal | None] = mapped_column(MONEY)
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     __table_args__ = (
         CheckConstraint("amount > 0", "expense_amount_positive"),
@@ -125,20 +128,22 @@ class Expense(Base):
     )
 
 
-class Settlement(Base):
+class Settlement(Entry, Base):
     """Money one person gave back to the other."""
 
     __tablename__ = "settlements"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
-    occurred_on: Mapped[date]
-    amount: Mapped[Decimal] = mapped_column(MONEY)
-    currency: Mapped[str] = mapped_column(String(3))
-    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
-    person: Mapped[Person] = relationship()
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-
     __table_args__ = (CheckConstraint("amount > 0", "settlement_amount_positive"),)
+
+
+def find_by_name[T: Named](session: Session, table: type[T], name: str) -> T:
+    """Return the row with exactly this name, which must exist."""
+    return session.scalars(select(table).filter_by(name=name)).one()
+
+
+def to_money(amount: Decimal | float) -> Decimal:
+    """Round an amount half-up to the cent."""
+    return Decimal(str(amount)).quantize(CENT, ROUND_HALF_UP)
 
 
 def split_amount(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
@@ -156,7 +161,7 @@ def split_amount(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
     tuple[Decimal, Decimal]
         A's share, rounded half-up to the cent, and B's exact remainder.
     """
-    share_a = (amount * factor).quantize(CENT, ROUND_HALF_UP)
+    share_a = to_money(amount * factor)
     return share_a, amount - share_a
 
 
@@ -175,33 +180,20 @@ def _compute_shares(_: Mapper[Any], connection: Connection, expense: Expense) ->
             .join(Subcategory)
             .where(Subcategory.id == expense.subcategory_id)
         ).scalar_one()
-    expense.amount = Decimal(expense.amount).quantize(CENT, ROUND_HALF_UP)
+    expense.amount = to_money(expense.amount)
     expense.share_factor = factor
     expense.share_a, expense.share_b = split_amount(expense.amount, factor)
 
 
-def compute_balances(session: Session) -> dict[str, Decimal]:
-    """Compute who owes whom, for each currency.
-
-    Parameters
-    ----------
-    session : Session
-        Open database session.
-
-    Returns
-    -------
-    dict[str, Decimal]
-        Positive when B owes A, negative when A owes B. Settled currencies are left out.
-    """
-    totals: defaultdict[str, Decimal] = defaultdict(Decimal)
+def compute_balance(session: Session) -> Decimal:
+    """Compute what B owes A. It is negative when A owes B."""
+    balance = Decimal(0)
     for expense in session.scalars(select(Expense).filter_by(kind=SHARED)):
         owed = expense.share_b if expense.person_id == PERSON_A else -(expense.share_a or 0)
-        totals[expense.currency] += owed or 0
+        balance += owed or 0
     for payback in session.scalars(select(Settlement)):
-        totals[payback.currency] += (
-            payback.amount if payback.person_id == PERSON_A else -payback.amount
-        )
-    return {currency: total for currency, total in sorted(totals.items()) if total}
+        balance += payback.amount if payback.person_id == PERSON_A else -payback.amount
+    return balance
 
 
 def make_engine(settings: Settings) -> Engine:

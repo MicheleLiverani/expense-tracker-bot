@@ -24,18 +24,16 @@ def test_report_contents(report, engine, add):
     add("20.00", person="Anna", occurred_on=date(2026, 12, 27))
     add("10.00", "Ristoranti e Bar", person="Bruno", description="Pizza", occurred_on=DAY)
     add("99.00", kind="personal", description="Segreto")
-    add("5.00", currency="USD")
     with Session(engine) as session, session.begin():
         session.add(
             Settlement(
                 occurred_on=date(2026, 12, 28),
                 amount=Decimal("2.20"),
-                currency="EUR",
                 person_id=PERSON_B,
             )
         )
     book = report()
-    assert book.sheetnames == ["EUR", "USD"]
+    assert book.sheetnames == ["EUR"]
     header, pizza, shop, payback = book["EUR"].iter_rows()
     assert [c.value for c in header][6:] == [
         "Importo Anna",

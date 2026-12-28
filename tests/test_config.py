@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -127,7 +128,9 @@ def test_secrets_not_in_repr(env):
 def test_env_example_lists_every_variable():
     lines = (ROOT / ".env.example").read_text().splitlines()
     names = {line.lstrip("# ").split("=")[0] for line in lines if "=" in line}
-    assert names == Settings.list_variables() | READ_BY_LIBRARIES | READ_BY_COMPOSE
+    groups: list[Any] = [group.annotation for group in Settings.model_fields.values()]
+    read_by_bot = {field.alias for group in groups for field in group.model_fields.values()}
+    assert names == read_by_bot | READ_BY_LIBRARIES | READ_BY_COMPOSE
 
 
 def test_unknown_text_key_rejected(tmp_path):
