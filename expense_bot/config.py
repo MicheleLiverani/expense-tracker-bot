@@ -96,11 +96,14 @@ class PeopleSettings(_Group):
 
 
 class ModelSettings(_Group):
-    """The language model. Its API key is read by the provider package."""
+    """The language model and its limits. Its API key is read by the provider package."""
 
     name: str = Field(alias="MODEL")
     base_url: str | None = Field(None, alias="MODEL_BASE_URL")
     temperature: float = Field(0, alias="MODEL_TEMPERATURE", ge=0, le=2)
+    timeout_seconds: PositiveInt = Field(60, alias="MODEL_TIMEOUT_SECONDS")
+    max_calls: PositiveInt = Field(8, alias="MAX_MODEL_CALLS")
+    history_messages: PositiveInt = Field(10, alias="HISTORY_MESSAGES")
 
     @field_validator("name")
     @classmethod
@@ -144,11 +147,8 @@ class LocaleSettings(_Group):
 
 
 class LimitSettings(_Group):
-    """Limits that keep answers quick, and conversations and queries small."""
+    """Limits on incoming messages and on queries."""
 
-    model_timeout_seconds: PositiveInt = Field(60, alias="MODEL_TIMEOUT_SECONDS")
-    history_messages: PositiveInt = Field(10, alias="HISTORY_MESSAGES")
-    max_model_calls: PositiveInt = Field(8, alias="MAX_MODEL_CALLS")
     max_message_chars: PositiveInt = Field(1000, alias="MAX_MESSAGE_CHARS")
     sql_max_rows: PositiveInt = Field(100, alias="SQL_MAX_ROWS")
     sql_timeout_seconds: PositiveInt = Field(5, alias="SQL_TIMEOUT_SECONDS")

@@ -87,7 +87,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
     engine : Engine
         The expenses database.
     settings : Settings
-        Gives limits, people and the prompt files.
+        Gives model limits, people and the prompt files.
 
     Returns
     -------
@@ -100,7 +100,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         messages = _add_missing_results(state["messages"])
         kept = trim_messages(
             messages,
-            max_tokens=settings.limits.history_messages,
+            max_tokens=settings.model.history_messages,
             token_counter=len,
             strategy="last",
             start_on="human",
@@ -119,7 +119,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         request: ModelRequest[ChatContext],
         handler: Callable[[ModelRequest[ChatContext]], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        async with asyncio.timeout(settings.limits.model_timeout_seconds):
+        async with asyncio.timeout(settings.model.timeout_seconds):
             return await handler(request)
 
     @wrap_tool_call
@@ -141,7 +141,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         stop_after_decision,
         trim,
         prompt,
-        ModelCallLimitMiddleware(run_limit=settings.limits.max_model_calls, exit_behavior="error"),
+        ModelCallLimitMiddleware(run_limit=settings.model.max_calls, exit_behavior="error"),
         limit_time,
         ToolErrorMiddleware(_explain_error),
         validate,

@@ -36,13 +36,11 @@ def test_defaults(env):
     assert (s.locale.decimal_separator, s.locale.thousands_separator) == (",", ".")
     assert s.locale.date_format == "%d/%m/%Y"
     assert s.limits.model_dump() == {
-        "model_timeout_seconds": 60,
-        "history_messages": 10,
-        "max_model_calls": 8,
         "max_message_chars": 1000,
         "sql_max_rows": 100,
         "sql_timeout_seconds": 5,
     }
+    assert (s.model.timeout_seconds, s.model.max_calls, s.model.history_messages) == (60, 8, 10)
     assert (s.app.data_dir, s.app.config_dir) == (Path("/data"), Path("/config"))
     assert (s.app.log_level, s.model.base_url) == ("INFO", None)
 
