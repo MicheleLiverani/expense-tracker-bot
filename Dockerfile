@@ -9,7 +9,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY expense_bot ./expense_bot
 
-# A new named volume copies the owner of this folder.
+# Compose replaces this user with the owner of the data folder on the host.
 RUN useradd --uid 10001 --no-create-home app && mkdir /data && chown app /data
 USER app
 

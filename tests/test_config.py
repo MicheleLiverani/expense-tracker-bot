@@ -15,7 +15,15 @@ READ_BY_LIBRARIES = {
     "LANGSMITH_PROJECT",
     "LANGSMITH_ENDPOINT",
 }
-READ_BY_COMPOSE = {"ADMIN_BIND", "ADMIN_PORT"}
+READ_BY_COMPOSE = {
+    "ADMIN_BIND",
+    "ADMIN_PORT",
+    "COMPOSE_PROJECT_NAME",
+    "ENV_FILE",
+    "DATA_PATH",
+    "APP_UID",
+    "APP_GID",
+}
 
 
 def test_defaults(env):
