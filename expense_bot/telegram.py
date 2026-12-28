@@ -201,10 +201,12 @@ def main() -> None:
     texts = load_texts(settings.app.config_dir)
     model = build_model(settings)
     engine = make_engine(settings)
-    storage = AsyncSqliteSaver.from_conn_string(str(settings.app.conversations_db))
+    conversation_saver = AsyncSqliteSaver.from_conn_string(str(settings.app.conversations_db))
 
     async def start(application: Application) -> None:
-        conversation = Conversation(engine, settings, texts, model, await storage.__aenter__())
+        conversation = Conversation(
+            engine, settings, texts, model, await conversation_saver.__aenter__()
+        )
         await conversation.compact_storage()
         bot = Bot(engine, settings, texts, conversation)
         application.add_handler(MessageHandler(message_filter, bot.on_message))
@@ -213,7 +215,7 @@ def main() -> None:
         logger.info("Bot started")
 
     async def stop(_: Application) -> None:
-        await storage.__aexit__(None, None, None)
+        await conversation_saver.__aexit__(None, None, None)
 
     token = settings.telegram.bot_token.get_secret_value()
     application = Application.builder().token(token).post_init(start).post_shutdown(stop).build()
