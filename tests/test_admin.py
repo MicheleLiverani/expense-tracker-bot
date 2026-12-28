@@ -40,7 +40,7 @@ def form(engine):
     with Session(engine) as session:
         sub = find_by_name(session, Subcategory, "Supermercato")
         return {
-            "kind": "shared",
+            "share_factor": "",
             "occurred_on": "2026-12-26",
             "description": "",
             "amount": "20.00",
@@ -93,7 +93,31 @@ def test_edit_expense_recomputes(logged_in, engine, form, add):
     assert expenses(engine) == [("30.00", "19.19", "Coop")]
 
 
-@pytest.mark.parametrize("bad", [{"amount": "0"}, {"kind": "other"}, {"person": "Anna"}])
+def test_personal_expense_keeps_its_factor(logged_in, engine, form):
+    logged_in.post("/admin/expense/create", data=form | {"share_factor": "1"})
+    assert expenses(engine) == [("20.00", "20.00", "")]
+
+
+def test_edit_form_shows_the_exact_factor(logged_in, add):
+    page = logged_in.get(f"/admin/expense/edit/{add()}").text
+    assert re.search(r'<input[^>]*name="share_factor"[^>]*value="0.6398"', page)
+
+
+def test_browser_accepts_an_empty_factor(logged_in):
+    page = logged_in.get("/admin/expense/create").text
+    field = re.search(r'<input[^>]*name="share_factor"[^>]*>', page)
+    assert field
+    assert "required" not in field[0]
+
+
+def test_category_factor_is_mandatory(logged_in, engine):
+    data = {"name": "Animali", "emoji": "", "share_factor": ""}
+    assert logged_in.post("/admin/category/create", data=data).status_code == 400
+    with Session(engine) as session:
+        assert not session.scalars(select(Category).filter_by(name="Animali")).all()
+
+
+@pytest.mark.parametrize("bad", [{"amount": "0"}, {"share_factor": "1.5"}, {"person": "Anna"}])
 def test_invalid_expense_refused(logged_in, engine, form, bad):
     logged_in.post("/admin/expense/create", data=form | bad)
     assert expenses(engine) == []

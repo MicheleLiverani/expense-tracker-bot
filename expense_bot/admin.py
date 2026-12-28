@@ -14,8 +14,6 @@ from wtforms.validators import NumberRange, Optional
 from expense_bot.config import OTHER, REFERENCE, Settings
 from expense_bot.db import (
     CENT,
-    PERSONAL,
-    SHARED,
     Category,
     Expense,
     Settlement,
@@ -79,7 +77,6 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
 
         column_labels = {
             "occurred_on": "Date",
-            "kind": "Kind",
             "description": "Description",
             "amount": "Amount",
             "person": "Paid by",
@@ -92,7 +89,6 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             "name": "Name",
         }
         form_args = {
-            "kind": {"choices": [SHARED, PERSONAL]},
             "person": {"choices": [REFERENCE, OTHER]},
             "description": {"validators": [Optional()]},
             "amount": {"validators": [NumberRange(min=CENT)]},
@@ -102,25 +98,34 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
 
     class ExpenseAdmin(TableAdmin, model=Expense):
         form_columns = [
-            Expense.kind,
             Expense.occurred_on,
             Expense.description,
             Expense.amount,
             Expense.person,
             Expense.subcategory,
+            Expense.share_factor,
         ]
-        form_overrides = {"kind": SelectField, "person": SelectField}
+        form_overrides = {"person": SelectField}
+        form_args = TableAdmin.form_args | {
+            "share_factor": {
+                "validators": [Optional(), NumberRange(min=0, max=1)],
+                "description": "Leave it empty to use the one of the category. For a personal "
+                "expense, write 1 if the reference person paid and 0 if the other did.",
+            },
+        }
+        # The column is mandatory, but an empty field is filled in when the expense is saved.
+        form_widget_args = {"share_factor": {"required": False}}
         column_list = [
             Expense.occurred_on,
-            Expense.kind,
             Expense.description,
             Expense.amount,
             Expense.person,
             Expense.subcategory,
+            Expense.share_factor,
             Expense.share_reference,
             Expense.share_other,
         ]
-        column_searchable_list = [Expense.description, Expense.kind]
+        column_searchable_list = [Expense.description]
         column_sortable_list = [Expense.occurred_on, Expense.amount]
         column_default_sort = [(Expense.occurred_on, True), (Expense.id, True)]
 

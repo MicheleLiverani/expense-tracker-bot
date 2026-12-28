@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from expense_bot.config import Settings, Texts
 from expense_bot.db import (
     MAX_AMOUNT,
-    PERSONAL,
+    PERSONAL_FACTOR,
     SHARED,
     Expense,
     Kind,
@@ -89,22 +89,24 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) ->
     """
 
     def save_expense(
-        kind: Kind,
         person: str,
         amount: float,
         subcategory: str,
         occurred_on: date,
         description: str,
+        personal: bool = False,
     ) -> str:
+        role = settings.people.get_role(person)
         with Session(engine) as session, session.begin():
             session.add(
                 Expense(
-                    kind=kind,
-                    person=settings.people.get_role(person),
+                    person=role,
                     amount=to_money(amount),
                     subcategory=find_by_name(session, Subcategory, subcategory),
                     occurred_on=occurred_on,
                     description=description,
+                    # None takes the factor of the category.
+                    share_factor=PERSONAL_FACTOR[role] if personal else None,
                 )
             )
         return "Saved"
@@ -118,7 +120,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) ->
         description: Description = "",
     ) -> str:
         """Propose a new shared expense. A person approves it before it is saved."""
-        return save_expense(SHARED, payer, amount, subcategory, occurred_on, description)
+        return save_expense(payer, amount, subcategory, occurred_on, description)
 
     @tool
     def add_personal_expense(
@@ -130,7 +132,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) ->
     ) -> str:
         """Propose a new personal expense of the sender. They approve it before it is saved."""
         person = runtime.context.person
-        return save_expense(PERSONAL, person, amount, subcategory, occurred_on, description)
+        return save_expense(person, amount, subcategory, occurred_on, description, personal=True)
 
     @tool
     def add_settlement(

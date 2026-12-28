@@ -71,6 +71,9 @@ Here you correct or delete expenses and manage categories. The shares are calcul
 new share factor applies to new expenses only. It is the part the reference person owes, from 0
 to 1: with 0.64, they owe 12.80 of a 20.00 expense.
 
+An expense is personal when the person who paid bears all of it: factor 1 if the reference person
+paid, 0 if the other did. If you change who paid a personal expense, change its factor too.
+
 ## Change how it behaves
 
 | What | Where |

@@ -24,7 +24,8 @@ def report(engine, settings, texts):
 def test_report_contents(report, engine, add):
     add("20.00", person=REFERENCE, occurred_on=date(2026, 12, 27))
     add("10.00", "Ristoranti e Bar", person=OTHER, description="Pizza", occurred_on=DAY)
-    add("99.00", kind="personal", description="Segreto")
+    add("99.00", share_factor=Decimal(1), description="Segreto")
+    add("99.00", person=OTHER, share_factor=Decimal(0), description="Segreto")
     with Session(engine) as session, session.begin():
         session.add(
             Settlement(
@@ -88,8 +89,15 @@ def test_control_characters_do_not_break_the_report(report, add):
 
 
 def test_empty_period_returns_none(report, add):
-    add(kind="personal")
+    add(share_factor=Decimal(1))
     assert report() is None
+
+
+def test_group_expense_borne_by_its_payer_is_left_out(report, add):
+    add(subcategory="Ritenute d'Acconto", person=REFERENCE)
+    assert report() is None
+    add(subcategory="Ritenute d'Acconto", person=OTHER)
+    assert report()["EUR"].max_row == 2
 
 
 def test_text_starting_with_equals_is_not_a_formula(report, add):
