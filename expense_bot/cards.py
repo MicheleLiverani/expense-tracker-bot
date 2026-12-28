@@ -7,13 +7,10 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from expense_bot.agent import Card
-from expense_bot.config import Settings, Texts
+from expense_bot.config import PersonSettings, Settings, Texts
 from expense_bot.db import (
-    PERSON_A,
-    PERSON_B,
     PERSONAL,
     Named,
-    Person,
     Subcategory,
     find_by_name,
     split_amount,
@@ -32,7 +29,7 @@ def render_card(
     engine : Engine
         Gives emojis and share factors.
     settings : Settings
-        Gives the format of amounts and dates.
+        Gives the people, and the format of amounts and dates.
     texts : Texts
         Gives the labels.
     ctx : ChatContext
@@ -49,8 +46,8 @@ def render_card(
     amount = to_money(args["amount"])
     price = f"{_format_money(settings, amount)} {settings.locale.currency}"
     day = date.fromisoformat(args["occurred_on"]).strftime(settings.locale.date_format)
+    people = settings.people.both
     with Session(engine) as session:
-        people = [session.get_one(Person, id_) for id_ in (PERSON_A, PERSON_B)]
         if card.tool == "add_settlement":
             payer, payee = sorted(people, key=lambda person: person.name != args["payer"])
             line = texts.settlement_line.format(
@@ -63,7 +60,7 @@ def render_card(
         if ctx.kind == PERSONAL:
             return f"{texts.personal}\n{what}\n{price} · {day}"
 
-        payer = find_by_name(session, Person, args["payer"])
+        payer = next(person for person in people if person.name == args["payer"])
         paid_by = texts.paid_by.format(name=_format_name(payer))
         shares = " / ".join(
             f"{_format_name(person)} {_format_money(settings, share)}"
@@ -74,8 +71,8 @@ def render_card(
         return f"{texts.shared}\n{what}\n{price} · {day} · {paid_by}\n{shares}"
 
 
-def _format_name(row: Named) -> str:
-    return f"{row.emoji} {row.name}".strip()
+def _format_name(named: Named | PersonSettings) -> str:
+    return f"{named.emoji} {named.name}".strip()
 
 
 def _format_money(settings: Settings, amount: Decimal) -> str:

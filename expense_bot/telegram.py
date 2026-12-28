@@ -53,7 +53,7 @@ def create_chat_context(
     ChatContext or None
         None for anyone else and for any other chat.
     """
-    names = {person.id: person.name for person in (settings.people.a, settings.people.b)}
+    names = {person.id: person.name for person in settings.people.both}
     # Anyone on Telegram can write to the bot. Only the two people may use it.
     if user_id not in names:
         return None

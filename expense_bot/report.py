@@ -11,11 +11,11 @@ from openpyxl.worksheet.worksheet import Worksheet
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from expense_bot.config import Settings, Texts
-from expense_bot.db import PERSON_A, PERSON_B, SHARED, Expense, Settlement
+from expense_bot.config import OTHER, REFERENCE, Settings, Texts
+from expense_bot.db import SHARED, Expense, Settlement
 
-PAID_BY_A = PatternFill("solid", fgColor="ADD8E6")
-PAID_BY_B = PatternFill("solid", fgColor="FFC0CB")
+PAID_BY_REFERENCE = PatternFill("solid", fgColor="ADD8E6")
+PAID_BY_OTHER = PatternFill("solid", fgColor="FFC0CB")
 BOLD = Font(bold=True)
 
 
@@ -54,11 +54,11 @@ def build_report(
         if not entries:
             return None
 
-        a, b = settings.people.names
+        reference, other = settings.people.names
         book = Workbook()
         sheet = book.worksheets[0]
         sheet.title = settings.locale.currency
-        sheet.append([header.format(a=a, b=b) for header in texts.report_headers])
+        sheet.append([h.format(reference=reference, other=other) for h in texts.report_headers])
         for entry in sorted(entries, key=lambda e: (e.occurred_on, e.created_at)):
             _append_entry(sheet, entry, texts)
 
@@ -69,10 +69,10 @@ def build_report(
 
 def _append_entry(sheet: Worksheet, entry: Expense | Settlement, texts: Texts) -> None:
     """Add one row, coloured by who paid."""
-    paid = [entry.amount if entry.person_id == person else 0 for person in (PERSON_A, PERSON_B)]
+    paid = [entry.amount if entry.person == role else 0 for role in (REFERENCE, OTHER)]
     sheet.append([*_list_entry_cells(entry, texts), *paid])
     for cell in sheet[sheet.max_row]:
-        cell.fill = PAID_BY_A if entry.person_id == PERSON_A else PAID_BY_B
+        cell.fill = PAID_BY_REFERENCE if entry.person == REFERENCE else PAID_BY_OTHER
         if isinstance(entry, Settlement):
             cell.font = BOLD
         if cell.data_type == "f":  # text such as "=1+1" is not a formula
@@ -80,7 +80,7 @@ def _append_entry(sheet: Worksheet, entry: Expense | Settlement, texts: Texts) -
 
 
 def _list_entry_cells(entry: Expense | Settlement, texts: Texts) -> list[object]:
-    """Return the cells from the date to B's share."""
+    """Return the cells from the date to the other person's share."""
     if isinstance(entry, Settlement):
         label = texts.report_settlement
         return [entry.occurred_on, None, entry.amount, None, label, None, None, None]
@@ -91,6 +91,6 @@ def _list_entry_cells(entry: Expense | Settlement, texts: Texts) -> list[object]
         entry.subcategory.category.name,
         entry.subcategory.name,
         entry.share_factor,
-        entry.share_a,
-        entry.share_b,
+        entry.share_reference,
+        entry.share_other,
     ]

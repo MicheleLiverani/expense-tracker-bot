@@ -6,7 +6,6 @@ from typing import Any, Literal
 
 import yaml
 from sqlalchemy import (
-    BigInteger,
     CheckConstraint,
     Connection,
     Engine,
@@ -24,22 +23,20 @@ from sqlalchemy.orm import (
     Mapped,
     Mapper,
     Session,
-    declared_attr,
     mapped_column,
     relationship,
 )
 
-from expense_bot.config import Settings
+from expense_bot.config import OTHER, REFERENCE, Settings
 
 Kind = Literal["shared", "personal"]
 SHARED: Kind = "shared"
 PERSONAL: Kind = "personal"
-PERSON_A = 1  # id of the reference person
-PERSON_B = 2
 CENT = Decimal("0.01")
 MONEY = Numeric(10, 2)
 MAX_AMOUNT = 10**8  # what a MONEY column can hold
 FACTOR = Numeric(5, 4)
+KNOWN_PERSON = f"person IN ('{REFERENCE}', '{OTHER}')"
 
 
 class Base(DeclarativeBase):
@@ -57,17 +54,11 @@ class Named:
         return self.name
 
 
-class Person(Named, Base):
-    """One of the two people, copied from the settings at every start."""
-
-    __tablename__ = "people"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    telegram_id: Mapped[int] = mapped_column(BigInteger)
-
-
 class Category(Named, Base):
-    """A group of subcategories that are split in the same way."""
+    """A group of subcategories that are split in the same way.
+
+    The share factor is the part the reference person owes, from 0 to 1.
+    """
 
     __tablename__ = "categories"
 
@@ -96,17 +87,16 @@ class Subcategory(Named, Base):
 
 
 class Entry:
-    """Columns that expenses and paybacks have in common."""
+    """Columns that expenses and paybacks have in common.
+
+    The person is a role, "reference" or "other". The settings say who that is.
+    """
 
     id: Mapped[int] = mapped_column(primary_key=True, sort_order=-1)
     occurred_on: Mapped[date]
     amount: Mapped[Decimal] = mapped_column(MONEY)
-    person_id: Mapped[int] = mapped_column(ForeignKey("people.id"))
+    person: Mapped[str] = mapped_column(String(9))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-
-    @declared_attr
-    def person(cls) -> Mapped[Person]:  # noqa: D102 - the admin forms would show a docstring
-        return relationship()
 
 
 class Expense(Entry, Base):
@@ -119,12 +109,13 @@ class Expense(Entry, Base):
     subcategory_id: Mapped[int] = mapped_column(ForeignKey("subcategories.id"))
     subcategory: Mapped[Subcategory] = relationship(back_populates="expenses")
     share_factor: Mapped[Decimal | None] = mapped_column(FACTOR)
-    share_a: Mapped[Decimal | None] = mapped_column(MONEY)
-    share_b: Mapped[Decimal | None] = mapped_column(MONEY)
+    share_reference: Mapped[Decimal | None] = mapped_column(MONEY)
+    share_other: Mapped[Decimal | None] = mapped_column(MONEY)
 
     __table_args__ = (
         CheckConstraint("amount > 0", "expense_amount_positive"),
         CheckConstraint(f"kind IN ('{SHARED}', '{PERSONAL}')", "known_kind"),
+        CheckConstraint(KNOWN_PERSON, "known_expense_person"),
     )
 
 
@@ -133,7 +124,10 @@ class Settlement(Entry, Base):
 
     __tablename__ = "settlements"
 
-    __table_args__ = (CheckConstraint("amount > 0", "settlement_amount_positive"),)
+    __table_args__ = (
+        CheckConstraint("amount > 0", "settlement_amount_positive"),
+        CheckConstraint(KNOWN_PERSON, "known_settlement_person"),
+    )
 
 
 def find_by_name[T: Named](session: Session, table: type[T], name: str) -> T:
@@ -154,15 +148,16 @@ def split_amount(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
     amount : Decimal
         The total.
     factor : Decimal
-        The part person A owes, from 0 to 1.
+        The part the reference person owes, from 0 to 1.
 
     Returns
     -------
     tuple[Decimal, Decimal]
-        A's share, rounded half-up to the cent, and B's exact remainder.
+        The reference person's share, rounded half-up to the cent, and the other person's
+        exact remainder.
     """
-    share_a = to_money(amount * factor)
-    return share_a, amount - share_a
+    share = to_money(amount * factor)
+    return share, amount - share
 
 
 @event.listens_for(Expense, "before_insert")
@@ -170,7 +165,7 @@ def split_amount(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
 def _compute_shares(_: Mapper[Any], connection: Connection, expense: Expense) -> None:
     """Keep the shares in line with the amount, whoever writes the expense."""
     if expense.kind != SHARED:
-        expense.share_factor = expense.share_a = expense.share_b = None
+        expense.share_factor = expense.share_reference = expense.share_other = None
         return
     moved = inspect(expense).attrs.subcategory_id.history.has_changes()
     factor = expense.share_factor
@@ -182,17 +177,18 @@ def _compute_shares(_: Mapper[Any], connection: Connection, expense: Expense) ->
         ).scalar_one()
     expense.amount = to_money(expense.amount)
     expense.share_factor = factor
-    expense.share_a, expense.share_b = split_amount(expense.amount, factor)
+    expense.share_reference, expense.share_other = split_amount(expense.amount, factor)
 
 
 def compute_balance(session: Session) -> Decimal:
-    """Compute what B owes A. It is negative when A owes B."""
+    """Compute what the other person owes the reference person. Negative means the opposite."""
     balance = Decimal(0)
     for expense in session.scalars(select(Expense).filter_by(kind=SHARED)):
-        owed = expense.share_b if expense.person_id == PERSON_A else -(expense.share_a or 0)
+        is_reference = expense.person == REFERENCE
+        owed = expense.share_other if is_reference else -(expense.share_reference or 0)
         balance += owed or 0
     for payback in session.scalars(select(Settlement)):
-        balance += payback.amount if payback.person_id == PERSON_A else -payback.amount
+        balance += payback.amount if payback.person == REFERENCE else -payback.amount
     return balance
 
 
@@ -220,21 +216,17 @@ def make_engine(settings: Settings) -> Engine:
 
 
 def init_db(engine: Engine, settings: Settings) -> None:
-    """Create the tables, update the people, and load starter categories if there are none.
+    """Create the tables, and load starter categories if there are none.
 
     Parameters
     ----------
     engine : Engine
         The expenses database.
     settings : Settings
-        Gives the people and the folder that contains ``seed.yaml``.
+        Gives the folder that contains ``seed.yaml``.
     """
     Base.metadata.create_all(engine)
     with Session(engine) as session, session.begin():
-        for row_id, person in ((PERSON_A, settings.people.a), (PERSON_B, settings.people.b)):
-            session.merge(
-                Person(id=row_id, telegram_id=person.id, name=person.name, emoji=person.emoji)
-            )
         if session.scalar(select(func.count()).select_from(Category)):
             return
         seed = yaml.safe_load((settings.app.config_dir / "seed.yaml").read_text(encoding="utf-8"))

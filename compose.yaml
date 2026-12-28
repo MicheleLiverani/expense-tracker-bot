@@ -1,4 +1,4 @@
-# Dev:        ENV_FILE=.env.dev docker compose --env-file .env.dev -p expenses-dev up --build -d
+# Dev:        ENV_FILE=.env.development docker compose --env-file .env.development -p expenses-dev up --build -d
 # Production: docker compose -p expenses up --build -d
 
 x-app: &app
@@ -23,7 +23,7 @@ x-after-init: &after-init
   restart: unless-stopped
 
 services:
-  # Creates the tables, updates the people and loads the starter categories.
+  # Creates the tables and loads the starter categories.
   init:
     <<: *app
     command: python -m expense_bot.db

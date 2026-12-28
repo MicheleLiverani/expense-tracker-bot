@@ -7,7 +7,7 @@ import os
 from collections.abc import Mapping
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, NoReturn, Self
+from typing import Annotated, Literal, NoReturn, Self
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -23,6 +23,11 @@ from pydantic import (
 )
 
 Secret = Annotated[SecretStr, Field(min_length=1)]
+
+# The database stores who paid as a role, so names and ids live only in the settings.
+Role = Literal["reference", "other"]
+REFERENCE: Role = "reference"
+OTHER: Role = "other"
 
 
 class _Group(BaseModel):
@@ -47,35 +52,47 @@ class PersonSettings(_Group):
 
 
 class PeopleSettings(_Group):
-    """The two people. A is the reference: share factors are the part A owes."""
+    """The two people. Share factors are the part the reference person owes."""
 
-    a_id: int = Field(alias="PERSON_A_ID")
-    a_name: str = Field(alias="PERSON_A_NAME")
-    a_emoji: str = Field("👤", alias="PERSON_A_EMOJI")
-    b_id: int = Field(alias="PERSON_B_ID")
-    b_name: str = Field(alias="PERSON_B_NAME")
-    b_emoji: str = Field("👤", alias="PERSON_B_EMOJI")
+    reference_id: int = Field(alias="REFERENCE_PERSON_ID")
+    reference_name: str = Field(alias="REFERENCE_PERSON_NAME")
+    reference_emoji: str = Field("👤", alias="REFERENCE_PERSON_EMOJI")
+    other_id: int = Field(alias="OTHER_PERSON_ID")
+    other_name: str = Field(alias="OTHER_PERSON_NAME")
+    other_emoji: str = Field("👤", alias="OTHER_PERSON_EMOJI")
 
     @model_validator(mode="after")
     def _check_people_differ(self) -> Self:
-        if self.a_id == self.b_id or self.a_name == self.b_name:
-            raise ValueError("PERSON_A and PERSON_B must have different ids and names")
+        if self.reference_id == self.other_id or self.reference_name == self.other_name:
+            raise ValueError("REFERENCE_PERSON and OTHER_PERSON must have different ids and names")
         return self
 
     @property
-    def a(self) -> PersonSettings:
-        """The reference person."""
-        return PersonSettings(id=self.a_id, name=self.a_name, emoji=self.a_emoji)
+    def reference(self) -> PersonSettings:
+        """The person whose part the share factors give."""
+        return PersonSettings(
+            id=self.reference_id, name=self.reference_name, emoji=self.reference_emoji
+        )
 
     @property
-    def b(self) -> PersonSettings:
-        """The other person."""
-        return PersonSettings(id=self.b_id, name=self.b_name, emoji=self.b_emoji)
+    def other(self) -> PersonSettings:
+        """The person who owes the rest."""
+        return PersonSettings(id=self.other_id, name=self.other_name, emoji=self.other_emoji)
+
+    @property
+    def both(self) -> tuple[PersonSettings, PersonSettings]:
+        """The two people, the reference person first."""
+        return self.reference, self.other
 
     @property
     def names(self) -> tuple[str, str]:
-        """Both names, A first."""
-        return self.a_name, self.b_name
+        """Both names, the reference person first."""
+        return self.reference_name, self.other_name
+
+    def get_role(self, name: str) -> Role:
+        """Return the role of the person with exactly this name, who must exist."""
+        roles: dict[str, Role] = {self.reference_name: REFERENCE, self.other_name: OTHER}
+        return roles[name]
 
 
 class ModelSettings(_Group):

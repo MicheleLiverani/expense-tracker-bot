@@ -21,8 +21,8 @@ report_headers:
   - Categoria
   - Sottocategoria
   - Quota
-  - "Importo {a}"
-  - "Importo {b}"
-  - "Pagato {a}"
-  - "Pagato {b}"
+  - "Importo {reference}"
+  - "Importo {other}"
+  - "Pagato {reference}"
+  - "Pagato {other}"
 report_settlement: "Rimborso"

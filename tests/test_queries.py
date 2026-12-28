@@ -62,5 +62,5 @@ def test_timeout(env, engine):
 
 def test_schema_lists_every_table():
     statements = describe_schema()
-    for table in ("categories", "subcategories", "expenses", "settlements", "people"):
+    for table in ("categories", "subcategories", "expenses", "settlements"):
         assert f"CREATE TABLE {table}" in statements

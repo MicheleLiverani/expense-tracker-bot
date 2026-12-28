@@ -169,15 +169,15 @@ def build_prompt(engine: Engine, settings: Settings, ctx: ChatContext) -> str:
     str
         The complete system prompt.
     """
-    person_a, person_b = settings.people.names
+    reference, other = settings.people.names
     with Session(engine) as session:
         categories = "\n".join(
             f"- {category.name}: {'; '.join(sub.name for sub in category.subcategories)}"
             for category in session.scalars(select(Category))
         )
     values = {
-        "person_a": person_a,
-        "person_b": person_b,
+        "reference_person": reference,
+        "other_person": other,
         "today": ctx.today.isoformat(),
         "yesterday": (ctx.today - timedelta(days=1)).isoformat(),
         "language": settings.locale.language,

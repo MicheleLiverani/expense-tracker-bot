@@ -17,7 +17,6 @@ from expense_bot.db import (
     SHARED,
     Expense,
     Kind,
-    Person,
     Settlement,
     Subcategory,
     compute_balance,
@@ -101,7 +100,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) ->
             session.add(
                 Expense(
                     kind=kind,
-                    person=find_by_name(session, Person, person),
+                    person=settings.people.get_role(person),
                     amount=to_money(amount),
                     subcategory=find_by_name(session, Subcategory, subcategory),
                     occurred_on=occurred_on,
@@ -143,7 +142,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) ->
         with Session(engine) as session, session.begin():
             session.add(
                 Settlement(
-                    person=find_by_name(session, Person, payer),
+                    person=settings.people.get_role(payer),
                     amount=to_money(amount),
                     occurred_on=occurred_on,
                 )
@@ -153,12 +152,12 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) ->
     @tool
     def get_balance() -> str:
         """Tell who owes whom. Only shared expenses count."""
-        a, b = settings.people.names
+        reference, other = settings.people.names
         with Session(engine) as session:
             balance = compute_balance(session)
         if not balance:
             return "Nobody owes anything"
-        debtor, creditor = (b, a) if balance > 0 else (a, b)
+        debtor, creditor = (other, reference) if balance > 0 else (reference, other)
         return f"{debtor} owes {creditor} {abs(balance):.2f} {settings.locale.currency}"
 
     @tool

@@ -11,14 +11,13 @@ from starlette.requests import Request
 from wtforms import SelectField
 from wtforms.validators import NumberRange, Optional
 
-from expense_bot.config import Settings
+from expense_bot.config import OTHER, REFERENCE, Settings
 from expense_bot.db import (
     CENT,
     PERSONAL,
     SHARED,
     Category,
     Expense,
-    Person,
     Settlement,
     Subcategory,
     make_engine,
@@ -65,7 +64,7 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
     Parameters
     ----------
     settings : Settings
-        Gives credentials and people.
+        Gives the credentials.
     engine : Engine
         The expenses database.
 
@@ -74,7 +73,6 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
     Starlette
         App with the pages under ``/admin``.
     """
-    a, b = settings.people.names
 
     class TableAdmin(ModelView):
         """Labels and checks by column name, the same in every table."""
@@ -86,16 +84,16 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             "amount": "Amount",
             "person": "Paid by",
             "subcategory": "Subcategory",
-            "share_a": f"Share {a}",
-            "share_b": f"Share {b}",
-            "share_factor": f"Part {a} owes (0 to 1)",
+            "share_reference": "Reference person's share",
+            "share_other": "Other person's share",
+            "share_factor": "Part the reference person owes (0 to 1)",
             "category": "Category",
             "emoji": "Emoji",
             "name": "Name",
-            "telegram_id": "Telegram id",
         }
         form_args = {
             "kind": {"choices": [SHARED, PERSONAL]},
+            "person": {"choices": [REFERENCE, OTHER]},
             "description": {"validators": [Optional()]},
             "amount": {"validators": [NumberRange(min=CENT)]},
             "share_factor": {"validators": [NumberRange(min=0, max=1)]},
@@ -111,7 +109,7 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             Expense.person,
             Expense.subcategory,
         ]
-        form_overrides = {"kind": SelectField}
+        form_overrides = {"kind": SelectField, "person": SelectField}
         column_list = [
             Expense.occurred_on,
             Expense.kind,
@@ -119,8 +117,8 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             Expense.amount,
             Expense.person,
             Expense.subcategory,
-            Expense.share_a,
-            Expense.share_b,
+            Expense.share_reference,
+            Expense.share_other,
         ]
         column_searchable_list = [Expense.description, Expense.kind]
         column_sortable_list = [Expense.occurred_on, Expense.amount]
@@ -132,6 +130,7 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             Settlement.amount,
             Settlement.person,
         ]
+        form_overrides = {"person": SelectField}
         column_default_sort = [(Settlement.occurred_on, True), (Settlement.id, True)]
 
     class CategoryAdmin(TableAdmin, model=Category):
@@ -145,16 +144,9 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
         column_searchable_list = [Subcategory.name]
         form_columns = [Subcategory.name, Subcategory.emoji, Subcategory.category]
 
-    class PersonAdmin(TableAdmin, model=Person):
-        """Read-only, because people are set in the env file."""
-
-        name_plural = "People"
-        column_list = [Person.emoji, Person.name, Person.telegram_id]
-        can_create = can_edit = can_delete = False
-
     app = Starlette()
     admin = Admin(app, engine, title="Expenses", authentication_backend=Login(settings))
-    for view in (ExpenseAdmin, SettlementAdmin, CategoryAdmin, SubcategoryAdmin, PersonAdmin):
+    for view in (ExpenseAdmin, SettlementAdmin, CategoryAdmin, SubcategoryAdmin):
         admin.add_view(view)
     return app
 
