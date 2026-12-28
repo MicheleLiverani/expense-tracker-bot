@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -60,6 +60,32 @@ def test_database_uses_wal(engine):
 
 def test_shared_shares_computed_on_insert(session, add):
     assert shares(session.get(Expense, add())) == (D("0.6398"), D("12.80"), D("7.20"))
+
+
+def test_shares_are_not_stored(engine):
+    columns = {column["name"]: column for column in inspect(engine).get_columns("expenses")}
+    for name in ("share_reference", "share_other"):
+        assert columns[name]["computed"]["persisted"] is False
+
+
+def test_database_rounds_like_split_amount(session):
+    subcategory = find_by_name(session, Subcategory, "Supermercato")
+    common = {
+        "kind": "shared",
+        "person": REFERENCE,
+        "occurred_on": date(2026, 12, 26),
+        "subcategory_id": subcategory.id,
+    }
+    cents = [*range(1, 3001), 7500, 6500, 21500, 9_999_999_999]
+    factors = [D(f) for f in ("0", "0.1255", "0.25", "0.333", "0.5", "0.6398", "0.645", "1")]
+    session.execute(
+        insert(Expense),
+        [common | {"amount": D(c) / 100, "share_factor": f} for c in cents for f in factors],
+    )
+    columns = (Expense.amount, Expense.share_factor, Expense.share_reference, Expense.share_other)
+    rows = session.execute(select(*columns)).all()
+    assert len(rows) == len(cents) * len(factors)
+    assert [r for r in rows if split_amount(r[0], r[1]) != (r[2], r[3])] == []
 
 
 def test_personal_has_no_shares(session, add):

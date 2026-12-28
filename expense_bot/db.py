@@ -7,6 +7,7 @@ from typing import Any, Literal
 import yaml
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     Connection,
     Engine,
     ForeignKey,
@@ -37,6 +38,12 @@ MONEY = Numeric(10, 2)
 MAX_AMOUNT = 10**8  # what a MONEY column can hold
 FACTOR = Numeric(5, 4)
 KNOWN_PERSON = f"person IN ('{REFERENCE}', '{OTHER}')"
+
+# The same half-up rounding as split_amount, in whole cents because SQLite rounds floats.
+SHARE_REFERENCE = (
+    "(CAST(ROUND(amount * 100) AS INTEGER) * CAST(ROUND(share_factor * 10000) AS INTEGER)"
+    " + 5000) / 10000 / 100.0"
+)
 
 
 class Base(DeclarativeBase):
@@ -100,7 +107,10 @@ class Entry:
 
 
 class Expense(Entry, Base):
-    """A shared or personal expense. The share columns are always computed."""
+    """A shared or personal expense.
+
+    It keeps the share factor of its day. SQLite calculates the shares when they are read.
+    """
 
     __tablename__ = "expenses"
 
@@ -109,8 +119,12 @@ class Expense(Entry, Base):
     subcategory_id: Mapped[int] = mapped_column(ForeignKey("subcategories.id"))
     subcategory: Mapped[Subcategory] = relationship(back_populates="expenses")
     share_factor: Mapped[Decimal | None] = mapped_column(FACTOR)
-    share_reference: Mapped[Decimal | None] = mapped_column(MONEY)
-    share_other: Mapped[Decimal | None] = mapped_column(MONEY)
+    share_reference: Mapped[Decimal | None] = mapped_column(
+        MONEY, Computed(SHARE_REFERENCE, persisted=False)
+    )
+    share_other: Mapped[Decimal | None] = mapped_column(
+        MONEY, Computed("ROUND(amount - share_reference, 2)", persisted=False)
+    )
 
     __table_args__ = (
         CheckConstraint("amount > 0", "expense_amount_positive"),
@@ -162,10 +176,10 @@ def split_amount(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
 
 @event.listens_for(Expense, "before_insert")
 @event.listens_for(Expense, "before_update")
-def _compute_shares(_: Mapper[Any], connection: Connection, expense: Expense) -> None:
-    """Keep the shares in line with the amount, whoever writes the expense."""
+def _set_share_factor(_: Mapper[Any], connection: Connection, expense: Expense) -> None:
+    """Copy the factor of the category, so changing it later keeps old expenses as they are."""
     if expense.kind != SHARED:
-        expense.share_factor = expense.share_reference = expense.share_other = None
+        expense.share_factor = None
         return
     moved = inspect(expense).attrs.subcategory_id.history.has_changes()
     factor = expense.share_factor
@@ -177,7 +191,6 @@ def _compute_shares(_: Mapper[Any], connection: Connection, expense: Expense) ->
         ).scalar_one()
     expense.amount = to_money(expense.amount)
     expense.share_factor = factor
-    expense.share_reference, expense.share_other = split_amount(expense.amount, factor)
 
 
 def compute_balance(session: Session) -> Decimal:
