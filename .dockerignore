@@ -1,0 +1,5 @@
+*
+!pyproject.toml
+!uv.lock
+!expense_bot
+**/__pycache__

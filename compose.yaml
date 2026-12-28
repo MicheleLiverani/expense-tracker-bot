@@ -1,0 +1,41 @@
+# Dev:        ENV_FILE=.env.dev docker compose --env-file .env.dev -p expenses-dev up --build -d
+# Production: docker compose -p expenses up --build -d
+
+x-app: &app
+  build: .
+  image: expense-bot
+  env_file: ${ENV_FILE:-.env}
+  environment:
+    DATA_DIR: /data
+    CONFIG_DIR: /config
+  volumes:
+    - data:/data
+    - ./config:/config:ro
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-after-init: &after-init
+  depends_on:
+    init:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+services:
+  # Creates the tables, updates the people and loads the starter categories.
+  init:
+    <<: *app
+    command: python -m expense_bot.db
+
+  bot:
+    <<: [*app, *after-init]
+
+  admin:
+    <<: [*app, *after-init]
+    command: python -m expense_bot.admin
+    ports:
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8000}:8000"
+
+volumes:
+  data:

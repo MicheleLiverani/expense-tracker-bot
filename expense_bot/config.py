@@ -1,0 +1,239 @@
+"""Settings from env vars, and content from the config folder.
+
+This is the only module that holds default values.
+"""
+
+import os
+from collections.abc import Mapping
+from datetime import date, datetime
+from pathlib import Path
+from typing import Annotated, NoReturn, Self
+from zoneinfo import ZoneInfo
+
+import yaml
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+Secret = Annotated[SecretStr, Field(min_length=1)]
+
+
+class _Group(BaseModel):
+    """A group of settings. Each field names the env var it is read from."""
+
+    model_config = ConfigDict(frozen=True)
+
+
+class TelegramSettings(_Group):
+    """The bot and the shared group."""
+
+    bot_token: Secret = Field(alias="TELEGRAM_BOT_TOKEN")
+    group_id: int = Field(alias="TELEGRAM_GROUP_ID")
+
+
+class PersonSettings(_Group):
+    """One of the two people who share expenses."""
+
+    id: int
+    name: str
+    emoji: str
+
+
+class PeopleSettings(_Group):
+    """The two people. A is the reference: share factors are the part A owes."""
+
+    a_id: int = Field(alias="PERSON_A_ID")
+    a_name: str = Field(alias="PERSON_A_NAME")
+    a_emoji: str = Field("👤", alias="PERSON_A_EMOJI")
+    b_id: int = Field(alias="PERSON_B_ID")
+    b_name: str = Field(alias="PERSON_B_NAME")
+    b_emoji: str = Field("👤", alias="PERSON_B_EMOJI")
+
+    @model_validator(mode="after")
+    def _check_people_differ(self) -> Self:
+        if self.a_id == self.b_id or self.a_name == self.b_name:
+            raise ValueError("PERSON_A and PERSON_B must have different ids and names")
+        return self
+
+    @property
+    def a(self) -> PersonSettings:
+        """The reference person."""
+        return PersonSettings(id=self.a_id, name=self.a_name, emoji=self.a_emoji)
+
+    @property
+    def b(self) -> PersonSettings:
+        """The other person."""
+        return PersonSettings(id=self.b_id, name=self.b_name, emoji=self.b_emoji)
+
+    @property
+    def names(self) -> tuple[str, str]:
+        """Both names, A first."""
+        return self.a_name, self.b_name
+
+
+class ModelSettings(_Group):
+    """The language model. Its API key is read by the provider package."""
+
+    name: str = Field(alias="MODEL")
+    base_url: str | None = Field(None, alias="MODEL_BASE_URL")
+    temperature: float = Field(0, alias="MODEL_TEMPERATURE", ge=0, le=2)
+
+    @field_validator("name")
+    @classmethod
+    def _check_provider(cls, value: str) -> str:
+        provider, _, model = value.partition(":")
+        if not model or "/" in provider:
+            raise ValueError("write it as provider:model, such as openrouter:vendor/model")
+        return value
+
+
+class AdminSettings(_Group):
+    """Access to the admin page."""
+
+    user: str = Field(alias="ADMIN_USER")
+    password: Secret = Field(alias="ADMIN_PASSWORD")
+    secret: Secret = Field(alias="ADMIN_SECRET")
+
+
+class LocaleSettings(_Group):
+    """Language, currency, and how dates and amounts are written."""
+
+    language: str = Field("Italiano", alias="LANGUAGE")
+    currency: str = Field("EUR", alias="DEFAULT_CURRENCY", pattern="^[A-Z]{3}$")
+    timezone: str = Field("Europe/Rome", alias="TIMEZONE")
+    decimal_separator: str = Field(",", alias="DECIMAL_SEPARATOR")
+    thousands_separator: str = Field(".", alias="THOUSANDS_SEPARATOR")
+    date_format: str = Field("%d/%m/%Y", alias="DATE_FORMAT")
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (KeyError, ValueError, OSError) as error:
+            raise ValueError("unknown timezone") from error
+        return value
+
+    def get_local_day(self, moment: datetime) -> date:
+        """Return the day of a moment in the configured timezone."""
+        return moment.astimezone(ZoneInfo(self.timezone)).date()
+
+
+class LimitSettings(_Group):
+    """Limits that keep answers quick, and conversations and queries small."""
+
+    model_timeout_seconds: PositiveInt = Field(60, alias="MODEL_TIMEOUT_SECONDS")
+    history_messages: PositiveInt = Field(10, alias="HISTORY_MESSAGES")
+    max_model_calls: PositiveInt = Field(8, alias="MAX_MODEL_CALLS")
+    max_message_chars: PositiveInt = Field(1000, alias="MAX_MESSAGE_CHARS")
+    sql_max_rows: PositiveInt = Field(100, alias="SQL_MAX_ROWS")
+    sql_timeout_seconds: PositiveInt = Field(5, alias="SQL_TIMEOUT_SECONDS")
+
+
+class AppSettings(_Group):
+    """Folders and logging."""
+
+    data_dir: Path = Field(Path("/data"), alias="DATA_DIR")
+    config_dir: Path = Field(Path("/config"), alias="CONFIG_DIR")
+    log_level: str = Field("INFO", alias="LOG_LEVEL", pattern="^(DEBUG|INFO|WARNING|ERROR)$")
+
+    @property
+    def expenses_db(self) -> Path:
+        """File with expenses, paybacks, categories and people."""
+        return self.data_dir / "expenses.db"
+
+    @property
+    def conversations_db(self) -> Path:
+        """File with recent messages and open cards."""
+        return self.data_dir / "conversations.db"
+
+
+class Settings(_Group):
+    """Every setting, in groups."""
+
+    telegram: TelegramSettings
+    people: PeopleSettings
+    model: ModelSettings
+    admin: AdminSettings
+    locale: LocaleSettings
+    limits: LimitSettings
+    app: AppSettings
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] = os.environ) -> Self:
+        """Read the settings, or stop with a message naming the bad variables.
+
+        Parameters
+        ----------
+        env : Mapping[str, str]
+            Environment variables. Blank ones count as missing.
+
+        Returns
+        -------
+        Settings
+            The validated settings.
+        """
+        given = {name: value for name, value in env.items() if value.strip()}
+        try:
+            return cls.model_validate(dict.fromkeys(cls.model_fields, given))
+        except ValidationError as error:
+            _exit_with_problems("Invalid configuration", error)
+
+
+class Texts(BaseModel):
+    """Texts shown to people, read from ``texts.yaml``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    shared: str
+    personal: str
+    settlement: str
+    paid_by: str
+    settlement_line: str
+    save: str
+    cancel: str
+    saved: str
+    cancelled: str
+    not_saved: str
+    already_decided: str
+    error: str
+    too_long: str
+    report_name: str
+    report_headers: list[str] = Field(min_length=10, max_length=10)
+    report_settlement: str
+
+
+def load_texts(config_dir: Path) -> Texts:
+    """Read ``texts.yaml``, or stop with a message naming the bad keys.
+
+    Parameters
+    ----------
+    config_dir : Path
+        Folder that contains the file.
+
+    Returns
+    -------
+    Texts
+        The validated texts.
+    """
+    data = yaml.safe_load((config_dir / "texts.yaml").read_text(encoding="utf-8"))
+    try:
+        return Texts.model_validate(data)
+    except ValidationError as error:
+        _exit_with_problems("Invalid texts.yaml", error)
+
+
+def _exit_with_problems(title: str, error: ValidationError) -> NoReturn:
+    """Exit listing each problem, without the values, which may be secret."""
+    problems = [
+        f"- {item['loc'][-1] if item['loc'] else title}: {item['msg']}"
+        for item in error.errors(include_input=False, include_url=False)
+    ]
+    raise SystemExit("\n".join([title, *problems])) from None

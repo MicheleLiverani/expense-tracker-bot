@@ -1,0 +1,174 @@
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from langchain.tools import ToolRuntime
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from expense_bot.db import Expense, Settlement, Subcategory
+from expense_bot.tools import (
+    WRITE_TOOLS,
+    InvalidWrite,
+    build_tools,
+    check_write,
+)
+from tests.fakes import ANNA, BRUNO, GROUP
+
+NEW = {"amount": 20, "subcategory": "Supermercato", "occurred_on": "2026-12-26"}
+SHARED = NEW | {"payer": "Bruno"}
+
+
+@pytest.fixture
+def tools(engine, settings, texts):
+    def _tools(ctx):
+        return {tool.name: tool for tool in build_tools(engine, settings, texts, ctx.kind)}
+
+    return _tools
+
+
+@pytest.fixture
+def run(tools):
+    def _run(ctx, name, **args):
+        runtime = ToolRuntime(
+            state={},
+            context=ctx,
+            config={},
+            stream_writer=lambda _: None,
+            tool_call_id="call",
+            store=None,
+        )
+        call = {"type": "tool_call", "id": "call", "name": name, "args": args}
+        tool = tools(ctx)[name]
+        if "runtime" in tool.get_input_schema().model_fields:
+            call["args"] = args | {"runtime": runtime}
+        return tool.invoke(call)
+
+    return _run
+
+
+@pytest.fixture
+def check(engine, settings, tools):
+    def _check(ctx, name, **args):
+        return check_write(engine, settings, tools(ctx)[name], args)
+
+    return _check
+
+
+@pytest.fixture
+def rows(engine):
+    def _rows(table=Expense):
+        with Session(engine, expire_on_commit=False) as session:
+            found = session.scalars(select(table)).all()
+            for row in found:
+                if hasattr(row, "person"):
+                    row.person.name  # noqa: B018 - load it before the session closes
+            return found
+
+    return _rows
+
+
+def test_toolsets(tools):
+    read = {"get_balance", "query_expenses", "export_report"}
+    assert set(tools(GROUP)) == read | {"add_shared_expense", "add_settlement"}
+    assert set(tools(ANNA)) == read | {"add_personal_expense"}
+    assert (set(tools(GROUP)) | set(tools(ANNA))) - read == WRITE_TOOLS
+
+
+def test_model_cannot_see_the_context(tools):
+    for ctx in (GROUP, ANNA):
+        for tool in tools(ctx).values():
+            assert "runtime" not in tool.tool_call_schema.model_fields
+
+
+def test_add_shared(run, rows):
+    result = run(GROUP, "add_shared_expense", **SHARED, description="Eurospin")
+    assert result.status == "success"
+    (saved,) = rows()
+    assert (saved.kind, saved.person.name) == ("shared", "Bruno")
+    assert (saved.amount, saved.share_a) == (Decimal("20.00"), Decimal("12.80"))
+    assert (saved.description, saved.occurred_on) == ("Eurospin", date(2026, 12, 26))
+
+
+def test_add_personal_owner_from_context(run, rows):
+    run(BRUNO, "add_personal_expense", **NEW)
+    (saved,) = rows()
+    assert (saved.kind, saved.person.name, saved.share_a) == ("personal", "Bruno", None)
+
+
+def test_settlement(run, rows):
+    args = {"payer": "Bruno", "amount": 100, "occurred_on": "2026-12-26"}
+    run(GROUP, "add_settlement", **args)
+    (saved,) = rows(Settlement)
+    assert (saved.person.name, saved.amount) == ("Bruno", Decimal("100.00"))
+
+
+def test_get_balance(run, add):
+    assert "Nobody" in run(GROUP, "get_balance").content
+    add()
+    assert run(ANNA, "get_balance").content == "Bruno owes Anna 7.20 EUR"
+    add(person="Bruno")
+    assert run(GROUP, "get_balance").content == "Anna owes Bruno 5.60 EUR"
+
+
+def test_query(run, add):
+    add()
+    assert "Eurospin" in run(ANNA, "query_expenses", sql="SELECT description FROM expenses").content
+
+
+def test_report_tool(run, add):
+    period = {"since": "2026-12-01", "until": "2026-12-31"}
+    assert run(GROUP, "export_report", **period).artifact is None
+    add()
+    path = run(ANNA, "export_report", **period).artifact
+    assert path.endswith(".xlsx")
+
+
+def test_check_cleans_arguments(check):
+    assert check(GROUP, "add_shared_expense", **SHARED, extra="x") == {
+        "amount": 20.0,
+        "subcategory": "Supermercato",
+        "payer": "Bruno",
+        "occurred_on": "2026-12-26",
+        "description": "",
+    }
+
+
+def test_check_lists_valid_subcategories(check, rows):
+    with pytest.raises(InvalidWrite) as error:
+        check(GROUP, "add_shared_expense", **SHARED | {"subcategory": "Pizza"})
+    assert all(sub.name in str(error.value) for sub in rows(Subcategory))
+
+
+def test_check_lists_people(check):
+    for name in ("add_shared_expense", "add_settlement"):
+        with pytest.raises(InvalidWrite, match="Anna.*Bruno"):
+            check(GROUP, name, **SHARED | {"payer": "Carla"})
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ({"amount": 0}, "amount"),
+        ({"amount": -1}, "amount"),
+        ({"amount": float("nan")}, "amount"),
+        ({"amount": 0.001}, "amount"),
+        ({"amount": 1e30}, "amount"),
+        ({"amount": "tanto"}, "amount"),
+        ({"occurred_on": "2026-02-31"}, "occurred_on"),
+        ({"description": "x" * 201}, "description"),
+    ],
+)
+def test_check_names_the_bad_field(check, bad, message):
+    with pytest.raises(InvalidWrite, match=message):
+        check(GROUP, "add_shared_expense", **SHARED | bad)
+
+
+def test_check_requires_date(check):
+    with pytest.raises(InvalidWrite, match="occurred_on"):
+        check(ANNA, "add_personal_expense", amount=5, subcategory="Hobby")
+
+
+def test_check_keeps_description_on_one_line(check):
+    args = SHARED | {"description": " Euro\n\nspin "}
+    assert check(GROUP, "add_shared_expense", **args)["description"] == "Euro spin"

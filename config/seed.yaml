@@ -1,0 +1,111 @@
+# Starter categories, loaded only when the database is empty.
+# After that, change them in the admin page.
+# share_factor is the part person A owes, from 0 to 1.
+categories:
+  # 1. TASSE E CONTRIBUTI (Trattenute prima del Netto)
+  - category: Tasse e Contributi
+    emoji: "🏛️"
+    share_factor: 1.0
+    subcategories:
+      - {name: Imposte sul Reddito (IRPEF/Addizionali), emoji: "🏛️"}
+      - {name: Contributi Previdenziali (INPS/Cassa), emoji: "👴"}
+      - {name: Ritenute d'Acconto, emoji: "📄"}
+
+  # 2. ABITAZIONE (Spese Fisse e Ricorrenti)
+  - category: Spese di Casa (Fisse)
+    emoji: "🏠"
+    share_factor: 0.6398
+    subcategories:
+      - {name: Affitto, emoji: "🏠"}
+      - {name: Bolletta Luce, emoji: "💡"}
+      - {name: Bolletta Acqua, emoji: "🚰"}
+      - {name: Bolletta Gas, emoji: "🔥"}
+      - {name: Bolletta Internet e Mobile, emoji: "📶"}
+      - {name: Condominio, emoji: "🏢"}
+      - {name: Tassa Rifiuti (TARI), emoji: "🗑️"}
+      - {name: Assicurazione Casa/Capofamiglia, emoji: "🛡️"}
+
+  # 3. ABITAZIONE (Spese Straordinarie e Logistica)
+  - category: Spese di Casa (Variabili Una Tantum)
+    emoji: "🛠️"
+    share_factor: 0.6398
+    subcategories:
+      - {name: Commissioni Agenzia, emoji: "🧾"}
+      - {name: Deposito Cauzionale, emoji: "💰"}
+      - {name: Arredamento ed Elettrodomestici, emoji: "🛋️"}
+      - {name: Trasloco e Logistica, emoji: "📦"}
+      - {name: Piccoli Lavori e Manutenzione Straordinaria, emoji: "🔧"}
+
+  # 4. SPESA E ALIMENTARI
+  - category: Spesa e Alimentari
+    emoji: "🛒"
+    share_factor: 0.6398
+    subcategories:
+      - {name: Supermercato, emoji: "🛒"}
+      - {name: Consegne a domicilio (Food Delivery), emoji: "🛵"}
+      - {name: Mercato locale, emoji: "🥬"}
+      - {name: Caffè e Snack fuori pasto, emoji: "☕"}
+
+  # 5. TRASPORTI E MOBILITÀ
+  - category: Trasporti e Mobilità
+    emoji: "🚗"
+    share_factor: 0.6398
+    subcategories:
+      - {name: Carburante, emoji: "⛽"}
+      - {name: Abbonamenti Mezzi Pubblici, emoji: "🚌"}
+      - {name: Taxi e Sharing, emoji: "🚕"}
+      - {name: Manutenzione e Riparazioni Veicolo, emoji: "🔧"}
+      - {name: Assicurazione Auto/Moto, emoji: "🛡️"}
+      - {name: Bollo Auto, emoji: "📄"}
+      - {name: Parcheggi e Pedaggi, emoji: "🅿️"}
+
+  # 6. TEMPO LIBERO E SVAGO (Discrezionali)
+  - category: Tempo Libero e Svago
+    emoji: "🎉"
+    share_factor: 0.5
+    subcategories:
+      - {name: Ristoranti e Bar, emoji: "🍽️"}
+      - {name: Cinema e Concerti, emoji: "🎬"}
+      - {name: Hobby, emoji: "🎨"}
+      - {name: Viaggi e Vacanze, emoji: "✈️"}
+      - {name: Abbonamenti Streaming (Netflix/Spotify), emoji: "📺"}
+      - {name: Regali e Donazioni, emoji: "🎁"}
+
+  # 7. CURA PERSONALE, SALUTE E FITNESS
+  - category: Cura Personale e Salute
+    emoji: "💊"
+    share_factor: 0.5
+    subcategories:
+      - {name: Visite Mediche e Farmacia, emoji: "💊"}
+      - {name: Dentista e Visite Specialistiche, emoji: "🦷"}
+      - {name: Abbigliamento e Shopping, emoji: "👕"}
+      - {name: Parrucchiere e Cosmetici, emoji: "💇"}
+      - {name: Palestra e Attività Fisica, emoji: "🏋️"}
+
+  # 8. DEBITI E FINANZIAMENTI
+  - category: Debiti e Finanziamenti
+    emoji: "💳"
+    share_factor: 0.5
+    subcategories:
+      - {name: Rate Finanziamenti Personali, emoji: "💳"}
+      - {name: Rimborsi Carte di Credito, emoji: "🧾"}
+      - {name: Prestiti Studenteschi, emoji: "🎓"}
+
+  # 9. RISPARMI E INVESTIMENTI
+  - category: Risparmi e Investimenti
+    emoji: "📈"
+    share_factor: 0.5
+    subcategories:
+      - {name: Fondo di Emergenza, emoji: "🆘"}
+      - {name: Investimenti (Azioni/ETF/Xeon), emoji: "📈"}
+      - {name: Previdenza Complementare (Fondo Pensione), emoji: "👴"}
+      - {name: Risparmio per Obiettivi Specifici, emoji: "🎯"}
+      - {name: Criptovalute, emoji: "🪙"}
+
+  # 10. VARIE E CUSCINETTO
+  - category: Varie e Cuscinetto
+    emoji: "🧩"
+    share_factor: 0.5
+    subcategories:
+      - {name: Spese Varie/Imprevisti, emoji: "🧩"}
+      - {name: Rimanenza non spesa (Surplus/Liquidità), emoji: "💧"}

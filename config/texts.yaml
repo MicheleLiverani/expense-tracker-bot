@@ -1,0 +1,28 @@
+# Texts shown in Telegram and in the Excel report.
+# Keep the {placeholders}. Restart the bot after a change.
+shared: "👥 CONDIVISA"
+personal: "🔒 PERSONALE"
+settlement: "🤝 RIMBORSO"
+paid_by: "pagato da {name}"
+settlement_line: "{payer} → {payee}"
+save: "✅ Salva"
+cancel: "❌ Annulla"
+saved: "✅ Salvata"
+cancelled: "❌ Annullata"
+not_saved: "⚠️ Non salvata"
+already_decided: "Già gestita"
+error: "Qualcosa è andato storto. Riprova tra poco."
+too_long: "Messaggio troppo lungo (massimo {max} caratteri)."
+report_name: "spese_{since}_{until}.xlsx"
+report_headers:
+  - Data
+  - Descrizione
+  - Totale
+  - Categoria
+  - Sottocategoria
+  - Quota
+  - "Importo {a}"
+  - "Importo {b}"
+  - "Pagato {a}"
+  - "Pagato {b}"
+report_settlement: "Rimborso"
