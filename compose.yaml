@@ -1,15 +1,22 @@
-# Dev:        ENV_FILE=.env.development docker compose --env-file .env.development -p expenses-dev up --build -d
-# Production: docker compose -p expenses up --build -d
+# Development: docker compose --env-file .env.development up --build -d
+# Production:  docker compose up --build -d
+
+name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}
 
 x-app: &app
   build: .
   image: expense-bot
-  env_file: ${ENV_FILE:-.env}
+  env_file: ${ENV_FILE:?set ENV_FILE}
+  user: "${APP_UID:?set APP_UID}:${APP_GID:?set APP_GID}"  # owns the files in DATA_PATH
   environment:
     DATA_DIR: /data
     CONFIG_DIR: /config
   volumes:
-    - data:/data
+    - type: bind
+      source: ${DATA_PATH:-${HOME}/expense-data/${COMPOSE_PROJECT_NAME}}
+      target: /data
+      bind:
+        create_host_path: false  # a mistyped path fails instead of starting empty
     - ./config:/config:ro
   read_only: true
   tmpfs: [/tmp]
@@ -36,6 +43,3 @@ services:
     command: python -m expense_bot.admin
     ports:
       - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8000}:8000"
-
-volumes:
-  data:

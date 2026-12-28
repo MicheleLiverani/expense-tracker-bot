@@ -26,23 +26,38 @@ expense. Nothing is saved until one of you taps **Salva**.
 
    The id changes if Telegram turns the group into a supergroup. If the bot goes silent in the
    group, check it again.
+5. In the env file, set `COMPOSE_PROJECT_NAME` to `expenses-dev` or `expenses`, `ENV_FILE` to the
+   name of the env file itself, `APP_UID` to the output of `id -u` and `APP_GID` to the output of
+   `id -g`.
+6. Create the folder for the data, so that only you can open it. For development:
+
+   ```bash
+   mkdir -p ~/expense-data/expenses-dev && chmod 700 ~/expense-data/expenses-dev
+   ```
+
+   For production, the folder is `~/expense-data/expenses`. To use another place, set `DATA_PATH`
+   in the env file to its absolute path. Development and production need different folders.
 
 ## Run
 
 Development, with its own bot, group and database:
 
 ```bash
-ENV_FILE=.env.development docker compose --env-file .env.development -p expenses-dev up --build -d
+docker compose --env-file .env.development up --build -d
 ```
 
 Production, with settings in `.env`:
 
 ```bash
-docker compose -p expenses up --build -d
+docker compose up --build -d
 ```
 
-Logs: `docker compose -p expenses logs -f bot`. Run the `up` command again after changing the
-env file. Never run two bots with the same token.
+The env file selects the project, the settings and the data folder together. Do not add `-p` or
+set those variables in the shell, because both win over the file. The other commands below are
+for production: for development, add `--env-file .env.development` after `docker compose`.
+
+Logs: `docker compose logs -f bot`. Run the `up` command again after changing the env file. Never
+run two bots with the same token.
 
 ## Admin page
 
@@ -66,7 +81,7 @@ to 1: with 0.64, they owe 12.80 of a 20.00 expense.
 | Card and button texts | `config/texts.yaml` |
 | Starter categories | `config/seed.yaml`, before the first start. Later, the admin page |
 
-After changing a file in `config/`, restart with `docker compose -p expenses restart bot`.
+After changing a file in `config/`, restart with `docker compose restart bot`.
 
 ## Data
 
@@ -74,11 +89,15 @@ After changing a file in `config/`, restart with `docker compose -p expenses res
   `reference` or `other`, never as a name.
 - `conversations.db` holds recent messages and open cards. It can be deleted safely while the
   bot is stopped.
-- Both are in the Docker volume `<project>_data`. `docker compose down -v` deletes it.
+- Both are in `~/expense-data/<COMPOSE_PROJECT_NAME>`, or in `DATA_PATH` if it is set.
+  `docker compose down -v` does not delete them.
+- Do not copy or open `expenses.db` directly while the containers run: a copy can be incomplete,
+  and on macOS opening it can corrupt it. Use the command below.
+- Do not use a synced or network folder (Dropbox, iCloud, NFS). It can corrupt the files.
 - **There is no automatic backup yet.** To save a copy by hand:
 
   ```bash
-  docker compose -p expenses exec -T bot sh -c \
+  docker compose exec -T bot sh -c \
     "rm -f /tmp/copy.db && python -c \"import sqlite3; sqlite3.connect('/data/expenses.db').execute('VACUUM INTO \'/tmp/copy.db\'')\" && cat /tmp/copy.db" \
     > backup.tmp && mv backup.tmp "expenses-$(date +%F).db"
   ```
