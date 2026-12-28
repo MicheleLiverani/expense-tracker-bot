@@ -58,7 +58,7 @@ def build_model(settings: Settings) -> BaseChatModel:
     """Create the chat model named in the settings."""
     # OpenRouter's client counts in milliseconds and gives up after 5 seconds by default.
     options: dict[str, Any] = {
-        "timeout": settings.limits.model_timeout_seconds * 1000,
+        "timeout": settings.model.timeout_seconds * 1000,
         "temperature": settings.model.temperature,
     }
     if settings.model.base_url:
