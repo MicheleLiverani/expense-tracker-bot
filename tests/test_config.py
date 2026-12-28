@@ -47,10 +47,11 @@ def test_required_values_and_paths(env, tmp_path):
         "openrouter:vendor/model",
         "admin",
     )
-    assert (s.people.a.id, s.people.a.name) == (1, "Anna")
-    assert (s.people.b.id, s.people.b.name) == (2, "Bruno")
+    assert (s.people.reference.id, s.people.reference.name) == (1, "Anna")
+    assert (s.people.other.id, s.people.other.name) == (2, "Bruno")
     assert s.people.names == ("Anna", "Bruno")
-    assert s.people.a.emoji == s.people.b.emoji == "👤"
+    assert [s.people.get_role(name) for name in s.people.names] == ["reference", "other"]
+    assert s.people.reference.emoji == s.people.other.emoji == "👤"
     assert s.app.expenses_db == tmp_path / "expenses.db"
     assert s.app.conversations_db == tmp_path / "conversations.db"
 
@@ -71,8 +72,8 @@ def test_blank_optional_uses_default(env):
     [
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_GROUP_ID",
-        "PERSON_A_ID",
-        "PERSON_B_NAME",
+        "REFERENCE_PERSON_ID",
+        "OTHER_PERSON_NAME",
         "MODEL",
         "ADMIN_PASSWORD",
         "ADMIN_SECRET",
@@ -91,8 +92,8 @@ def test_missing_required_names_the_variable(env, name):
         {"MODEL": "openrouter:"},
         {"HISTORY_MESSAGES": "0"},
         {"MODEL_TEMPERATURE": "-1"},
-        {"PERSON_B_ID": "1"},
-        {"PERSON_B_NAME": "Anna"},
+        {"OTHER_PERSON_ID": "1"},
+        {"OTHER_PERSON_NAME": "Anna"},
     ],
 )
 def test_invalid_values_rejected(env, change):

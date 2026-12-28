@@ -6,6 +6,7 @@ from langchain.tools import ToolRuntime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from expense_bot.config import OTHER
 from expense_bot.db import Expense, Settlement, Subcategory
 from expense_bot.tools import (
     WRITE_TOOLS,
@@ -59,11 +60,7 @@ def check(engine, settings, tools):
 def rows(engine):
     def _rows(table=Expense):
         with Session(engine, expire_on_commit=False) as session:
-            found = session.scalars(select(table)).all()
-            for row in found:
-                if hasattr(row, "person"):
-                    row.person.name  # noqa: B018 - load it before the session closes
-            return found
+            return session.scalars(select(table)).all()
 
     return _rows
 
@@ -85,29 +82,29 @@ def test_add_shared(run, rows):
     result = run(GROUP, "add_shared_expense", **SHARED, description="Eurospin")
     assert result.status == "success"
     (saved,) = rows()
-    assert (saved.kind, saved.person.name) == ("shared", "Bruno")
-    assert (saved.amount, saved.share_a) == (Decimal("20.00"), Decimal("12.80"))
+    assert (saved.kind, saved.person) == ("shared", OTHER)
+    assert (saved.amount, saved.share_reference) == (Decimal("20.00"), Decimal("12.80"))
     assert (saved.description, saved.occurred_on) == ("Eurospin", date(2026, 12, 26))
 
 
 def test_add_personal_owner_from_context(run, rows):
     run(BRUNO, "add_personal_expense", **NEW)
     (saved,) = rows()
-    assert (saved.kind, saved.person.name, saved.share_a) == ("personal", "Bruno", None)
+    assert (saved.kind, saved.person, saved.share_reference) == ("personal", OTHER, None)
 
 
 def test_settlement(run, rows):
     args = {"payer": "Bruno", "amount": 100, "occurred_on": "2026-12-26"}
     run(GROUP, "add_settlement", **args)
     (saved,) = rows(Settlement)
-    assert (saved.person.name, saved.amount) == ("Bruno", Decimal("100.00"))
+    assert (saved.person, saved.amount) == (OTHER, Decimal("100.00"))
 
 
 def test_get_balance(run, add):
     assert "Nobody" in run(GROUP, "get_balance").content
     add()
     assert run(ANNA, "get_balance").content == "Bruno owes Anna 7.20 EUR"
-    add(person="Bruno")
+    add(person=OTHER)
     assert run(GROUP, "get_balance").content == "Anna owes Bruno 5.60 EUR"
 
 

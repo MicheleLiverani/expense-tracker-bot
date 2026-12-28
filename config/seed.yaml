@@ -1,6 +1,6 @@
 # Starter categories, loaded only when the database is empty.
 # After that, change them in the admin page.
-# share_factor is the part person A owes, from 0 to 1.
+# share_factor is the part the reference person owes, from 0 to 1.
 categories:
   # 1. TASSE E CONTRIBUTI (Trattenute prima del Netto)
   - category: Tasse e Contributi

@@ -53,7 +53,7 @@ def create_chat_context(
     ChatContext or None
         None for anyone else and for any other chat.
     """
-    names = {person.id: person.name for person in (settings.people.a, settings.people.b)}
+    names = {person.id: person.name for person in settings.people.both}
     # Anyone on Telegram can write to the bot. Only the two people may use it.
     if user_id not in names:
         return None
@@ -119,6 +119,8 @@ class Bot:
         action, card_id = query.data.split(":", 1)
         result = await self._conversation.decide_card(ctx, card_id, approve=action == SAVE)
         self._sent.pop(card_id, None)
+        # No result means the card was already saved or cancelled, but its buttons were still
+        # visible: two quick taps, a failed edit, or a restart. Say so, then remove them.
         # Telegram refuses answers to old taps. The decision counts anyway.
         with suppress(TelegramError):
             await query.answer(None if result else self._texts.already_decided)

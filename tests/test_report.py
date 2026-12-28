@@ -5,7 +5,8 @@ import openpyxl
 import pytest
 from sqlalchemy.orm import Session
 
-from expense_bot.db import PERSON_B, Settlement
+from expense_bot.config import OTHER, REFERENCE
+from expense_bot.db import Settlement
 from expense_bot.report import build_report
 
 DAY = date(2026, 12, 26)
@@ -21,15 +22,15 @@ def report(engine, settings, texts):
 
 
 def test_report_contents(report, engine, add):
-    add("20.00", person="Anna", occurred_on=date(2026, 12, 27))
-    add("10.00", "Ristoranti e Bar", person="Bruno", description="Pizza", occurred_on=DAY)
+    add("20.00", person=REFERENCE, occurred_on=date(2026, 12, 27))
+    add("10.00", "Ristoranti e Bar", person=OTHER, description="Pizza", occurred_on=DAY)
     add("99.00", kind="personal", description="Segreto")
     with Session(engine) as session, session.begin():
         session.add(
             Settlement(
                 occurred_on=date(2026, 12, 28),
                 amount=Decimal("2.20"),
-                person_id=PERSON_B,
+                person=OTHER,
             )
         )
     book = report()

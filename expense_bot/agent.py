@@ -95,8 +95,8 @@ class Conversation:
         self._error = texts.error
         self._chats: dict[int, Kind] = {
             settings.telegram.group_id: SHARED,
-            settings.people.a.id: PERSONAL,
-            settings.people.b.id: PERSONAL,
+            settings.people.reference.id: PERSONAL,
+            settings.people.other.id: PERSONAL,
         }
         self._agents: dict[Kind, Any] = {
             kind: create_agent(

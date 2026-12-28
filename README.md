@@ -15,7 +15,7 @@ expense. Nothing is saved until one of you taps **Salva**.
    **Disable**, so the bot can read the group.
 2. Create a group with both of you and add the bot. Then send `/setjoingroups` to BotFather and
    choose **Disable**, so nobody can add it elsewhere.
-3. Copy `.env.example` to `.env.dev` and fill it in. Your own id comes from
+3. Copy `.env.example` to `.env.development` and fill it in. Your own id comes from
    [@userinfobot](https://t.me/userinfobot).
 4. For the group id, write a message in the group and run this. The id is the negative number
    after `"chat":{"id":`.
@@ -32,7 +32,7 @@ expense. Nothing is saved until one of you taps **Salva**.
 Development, with its own bot, group and database:
 
 ```bash
-ENV_FILE=.env.dev docker compose --env-file .env.dev -p expenses-dev up --build -d
+ENV_FILE=.env.development docker compose --env-file .env.development -p expenses-dev up --build -d
 ```
 
 Production, with settings in `.env`:
@@ -53,14 +53,15 @@ ssh -L 8000:127.0.0.1:8000 <user>@<mac-mini>
 ```
 
 Here you correct or delete expenses and manage categories. The shares are calculated for you. A
-new share factor applies to new expenses only.
+new share factor applies to new expenses only. It is the part the reference person owes, from 0
+to 1: with 0.64, they owe 12.80 of a 20.00 expense.
 
 ## Change how it behaves
 
 | What | Where |
 |---|---|
 | Limits, language, currency, model | env file, see `.env.example` |
-| Names, Telegram ids, emojis | env file. Past expenses follow |
+| Names, Telegram ids, emojis | env file. Past expenses follow, so never swap the two people |
 | Instructions and examples for the model | `config/prompt.md`, `config/chat_*.md` |
 | Card and button texts | `config/texts.yaml` |
 | Starter categories | `config/seed.yaml`, before the first start. Later, the admin page |
@@ -69,7 +70,8 @@ After changing a file in `config/`, restart with `docker compose -p expenses res
 
 ## Data
 
-- `expenses.db` holds expenses, paybacks, categories and people.
+- `expenses.db` holds expenses, paybacks and categories. It stores who paid as
+  `reference` or `other`, never as a name.
 - `conversations.db` holds recent messages and open cards. It can be deleted safely while the
   bot is stopped.
 - Both are in the Docker volume `<project>_data`. `docker compose down -v` deletes it.

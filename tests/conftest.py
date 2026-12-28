@@ -9,8 +9,8 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy.orm import Session
 
 from expense_bot.agent import Conversation
-from expense_bot.config import Settings, load_texts
-from expense_bot.db import Expense, Person, Subcategory, find_by_name, init_db, make_engine
+from expense_bot.config import REFERENCE, Settings, load_texts
+from expense_bot.db import Expense, Subcategory, find_by_name, init_db, make_engine
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
 
@@ -18,10 +18,10 @@ CONFIG_DIR = Path(__file__).parent.parent / "config"
 REQUIRED = {
     "TELEGRAM_BOT_TOKEN": "123:secret-token",
     "TELEGRAM_GROUP_ID": "-100",
-    "PERSON_A_ID": "1",
-    "PERSON_A_NAME": "Anna",
-    "PERSON_B_ID": "2",
-    "PERSON_B_NAME": "Bruno",
+    "REFERENCE_PERSON_ID": "1",
+    "REFERENCE_PERSON_NAME": "Anna",
+    "OTHER_PERSON_ID": "2",
+    "OTHER_PERSON_NAME": "Bruno",
     "MODEL": "openrouter:vendor/model",
     "ADMIN_USER": "admin",
     "ADMIN_PASSWORD": "admin-password",
@@ -92,9 +92,9 @@ def refuse_inserts(engine):
 
 @pytest.fixture
 def add(engine):
-    """Save an expense and return its id. Defaults to 20 EUR shared, paid by Anna."""
+    """Save an expense and return its id. Defaults to 20 EUR shared, paid by the reference person."""
 
-    def _add(amount="20.00", subcategory="Supermercato", person="Anna", **fields):
+    def _add(amount="20.00", subcategory="Supermercato", person=REFERENCE, **fields):
         values = {
             "kind": "shared",
             "description": "Eurospin",
@@ -102,8 +102,7 @@ def add(engine):
         } | fields
         with Session(engine) as session, session.begin():
             sub = find_by_name(session, Subcategory, subcategory)
-            payer = find_by_name(session, Person, person)
-            expense = Expense(amount=Decimal(amount), subcategory=sub, person=payer, **values)
+            expense = Expense(amount=Decimal(amount), subcategory=sub, person=person, **values)
             session.add(expense)
             session.flush()
             return expense.id

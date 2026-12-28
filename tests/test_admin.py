@@ -6,9 +6,8 @@ from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
 from expense_bot.admin import create_app
+from expense_bot.config import OTHER, REFERENCE
 from expense_bot.db import (
-    PERSON_A,
-    PERSON_B,
     Category,
     Expense,
     Settlement,
@@ -45,7 +44,7 @@ def form(engine):
             "occurred_on": "2026-12-26",
             "description": "",
             "amount": "20.00",
-            "person": str(PERSON_A),
+            "person": REFERENCE,
             "subcategory": str(sub.id),
             "save": "Save",
         }
@@ -54,7 +53,8 @@ def form(engine):
 def expenses(engine):
     with Session(engine) as session:
         return [
-            (str(e.amount), str(e.share_a), e.description) for e in session.scalars(select(Expense))
+            (str(e.amount), str(e.share_reference), e.description)
+            for e in session.scalars(select(Expense))
         ]
 
 
@@ -79,8 +79,8 @@ def test_session_cookie_is_protected(client):
 def test_create_expense_computes_shares(logged_in, engine, form):
     page = logged_in.get("/admin/expense/create").text
     assert re.search(r"<option[^>]*>Supermercato</option>", page)
-    assert re.search(r"<option[^>]*>Bruno</option>", page)
-    assert 'name="share_a"' not in page
+    assert re.search(r"<option[^>]*>other</option>", page)
+    assert 'name="share_reference"' not in page
     response = logged_in.post("/admin/expense/create", data=form, follow_redirects=False)
     assert response.is_redirect, response.text
     assert expenses(engine) == [("20.00", "12.80", "")]
@@ -93,7 +93,7 @@ def test_edit_expense_recomputes(logged_in, engine, form, add):
     assert expenses(engine) == [("30.00", "19.19", "Coop")]
 
 
-@pytest.mark.parametrize("bad", [{"amount": "0"}, {"kind": "other"}, {"person": "9"}])
+@pytest.mark.parametrize("bad", [{"amount": "0"}, {"kind": "other"}, {"person": "Anna"}])
 def test_invalid_expense_refused(logged_in, engine, form, bad):
     logged_in.post("/admin/expense/create", data=form | bad)
     assert expenses(engine) == []
@@ -105,20 +105,11 @@ def test_can_delete_expense(logged_in, engine, add):
 
 
 def test_lists_and_details_open(logged_in, add):
-    pages = [
-        f"/admin/{t}/list" for t in ("expense", "settlement", "category", "subcategory", "person")
-    ]
+    pages = [f"/admin/{t}/list" for t in ("expense", "settlement", "category", "subcategory")]
     for page in [*pages, f"/admin/expense/details/{add()}"]:
         assert logged_in.get(page).status_code == 200, page
     assert "Eurospin" in logged_in.get("/admin/expense/list?search=eurosp").text
     assert "Eurospin" not in logged_in.get("/admin/expense/list?search=xyz").text
-
-
-def test_people_are_read_only(logged_in, engine):
-    assert "Bruno" in logged_in.get("/admin/person/list").text
-    for method, page in (("GET", "create"), ("POST", "create"), ("POST", "edit/1")):
-        assert logged_in.request(method, f"/admin/person/{page}").status_code == 403
-    assert logged_in.delete("/admin/person/delete?pks=1").status_code == 403
 
 
 def test_other_tables_can_be_edited(logged_in, engine):
@@ -127,7 +118,7 @@ def test_other_tables_can_be_edited(logged_in, engine):
         data={
             "occurred_on": "2026-12-26",
             "amount": "5.00",
-            "person": str(PERSON_B),
+            "person": OTHER,
         },
     )
     logged_in.post(
@@ -135,7 +126,7 @@ def test_other_tables_can_be_edited(logged_in, engine):
     )
     with Session(engine) as session:
         category = find_by_name(session, Category, "Animali")
-        assert session.scalars(select(Settlement)).one().person_id == PERSON_B
+        assert session.scalars(select(Settlement)).one().person == OTHER
     logged_in.post(
         "/admin/subcategory/create",
         data={"name": "Veterinario", "emoji": "", "category": str(category.id)},

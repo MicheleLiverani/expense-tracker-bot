@@ -388,7 +388,7 @@ def test_prompt_filled(engine, settings, ctx):
     assert "{" not in prompt
     other = "add_personal_expense" if ctx is GROUP else "add_shared_expense"
     assert other not in prompt
-    assert "share_a is the part of Anna" in prompt
+    assert "share_reference is the part of Anna" in prompt
 
 
 def test_prompt_uses_current_categories(talk, engine):
