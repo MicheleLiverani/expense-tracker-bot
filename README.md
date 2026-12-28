@@ -26,16 +26,17 @@ expense. Nothing is saved until one of you taps **Salva**.
 
    The id changes if Telegram turns the group into a supergroup. If the bot goes silent in the
    group, check it again.
-5. Create a folder for the data, outside this repository, that only you can read. Development and
-   production need different folders.
+5. In the env file, set `COMPOSE_PROJECT_NAME` to `expenses-dev` or `expenses`, `ENV_FILE` to the
+   name of the env file itself, `APP_UID` to the output of `id -u` and `APP_GID` to the output of
+   `id -g`.
+6. Create the folder for the data, so that only you can open it. For development:
 
    ```bash
-   mkdir -p <folder> && chmod 700 <folder>
+   mkdir -p ~/expense-data/expenses-dev && chmod 700 ~/expense-data/expenses-dev
    ```
 
-6. In the env file, set `DATA_PATH` to the absolute path of that folder, `APP_UID` to the output
-   of `id -u` and `APP_GID` to the output of `id -g`. Set `COMPOSE_PROJECT_NAME` to
-   `expenses-dev` or `expenses`, and `ENV_FILE` to the name of the env file itself.
+   For production, the folder is `~/expense-data/expenses`. To use another place, set `DATA_PATH`
+   in the env file to its absolute path. Development and production need different folders.
 
 ## Run
 
@@ -88,7 +89,8 @@ After changing a file in `config/`, restart with `docker compose restart bot`.
   `reference` or `other`, never as a name.
 - `conversations.db` holds recent messages and open cards. It can be deleted safely while the
   bot is stopped.
-- Both are in the `DATA_PATH` folder. `docker compose down -v` does not delete them.
+- Both are in `~/expense-data/<COMPOSE_PROJECT_NAME>`, or in `DATA_PATH` if it is set.
+  `docker compose down -v` does not delete them.
 - Do not copy or open `expenses.db` directly while the containers run: a copy can be incomplete,
   and on macOS opening it can corrupt it. Use the command below.
 - Do not use a synced or network folder (Dropbox, iCloud, NFS). It can corrupt the files.

@@ -13,7 +13,7 @@ x-app: &app
     CONFIG_DIR: /config
   volumes:
     - type: bind
-      source: ${DATA_PATH:?set DATA_PATH}
+      source: ${DATA_PATH:-${HOME}/expense-data/${COMPOSE_PROJECT_NAME}}
       target: /data
       bind:
         create_host_path: false  # a mistyped path fails instead of starting empty
