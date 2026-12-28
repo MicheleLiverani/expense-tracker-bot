@@ -90,5 +90,3 @@ After changing a file in `config/`, restart with `docker compose -p expenses res
 uv sync
 ./check.sh   # ruff, ty and pytest
 ```
-
-The design is in `docs/superpowers/specs/`.
