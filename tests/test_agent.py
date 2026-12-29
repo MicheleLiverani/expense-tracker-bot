@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -376,6 +377,28 @@ def test_model_error_then_recovery(talk):
         assert (await chat.answer_message(GROUP, "ci sei?")).reply == "eccomi"
 
     talk(model, scenario)
+
+
+BROKEN = {"name": "add_shared_expense", "args": '{"amount": 2', "id": "x", "error": None}
+
+
+@pytest.mark.parametrize("answer", [AIMessage(""), AIMessage("", invalid_tool_calls=[BROKEN])])
+def test_an_empty_answer_is_never_silent(talk, texts, answer):
+    async def scenario(chat):
+        assert (await chat.answer_message(GROUP, "Eurospin 20")).reply == texts.error
+
+    talk(ScriptedModel(answer), scenario)
+
+
+def test_a_file_without_a_reply_is_not_an_error(talk, add):
+    add()
+    period = {"since": "2026-12-01", "until": "2026-12-31"}
+
+    async def scenario(chat):
+        turn = await chat.answer_message(GROUP, "excel di dicembre")
+        assert (turn.reply, len(turn.reports)) == (None, 1)
+
+    talk(ScriptedModel(calls(("export_report", period)), ""), scenario)
 
 
 def test_call_limit(talk, env):

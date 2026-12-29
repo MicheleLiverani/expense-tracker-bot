@@ -35,7 +35,7 @@ WRITE_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
 WRITE_TOOLS = frozenset[str]().union(*WRITE_TOOLS_BY_KIND.values())
 
 Amount = Annotated[
-    float, Field(gt=0, lt=MAX_AMOUNT, allow_inf_nan=False, description="Total, as a number")
+    float, Field(ge=0.01, lt=MAX_AMOUNT, allow_inf_nan=False, description="Total, as a number")
 ]
 Subcat = Annotated[str, Field(description="Exact name from the list of subcategories")]
 Payer = Annotated[str, Field(description="Name of the person who paid")]
@@ -232,13 +232,11 @@ def check_write(
     try:
         clean = schema.model_validate(args).model_dump(mode="json", exclude_none=True)
     except ValidationError as error:
-        problems = [f"{'.'.join(map(str, e['loc'][:1]))}: {e['msg']}" for e in error.errors()]
+        problems = [f"{e['loc'][0]}: {e['msg']}" for e in error.errors()]
         raise InvalidCallError("Invalid arguments. " + "; ".join(problems)) from error
 
     if "description" in clean:
         clean["description"] = " ".join(clean["description"].split())
-    if not to_money(clean["amount"]):
-        raise InvalidCallError("Invalid arguments. amount: too small")
     names = settings.people.names
     if clean.get("payer", names[0]) not in names:
         raise InvalidCallError(f"Unknown payer. Use one of: {', '.join(names)}")

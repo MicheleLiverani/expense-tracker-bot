@@ -61,6 +61,114 @@ class Login(AuthenticationBackend):
         return request.session.get("logged_in", False)
 
 
+class TableAdmin(ModelView):
+    """Labels and checks by column name, the same in every table."""
+
+    column_labels = {
+        "occurred_on": "Date",
+        "description": "Description",
+        "amount": "Amount",
+        "person": "Paid by",
+        "subcategory": "Subcategory",
+        "share_reference": "Reference person's share",
+        "share_other": "Other person's share",
+        "share_factor": "Part the reference person owes (0 to 1)",
+        "is_personal": "Personal",
+        "category": "Category",
+        "emoji": "Emoji",
+        "name": "Name",
+    }
+    form_args = {
+        "person": {"choices": [REFERENCE, OTHER]},
+        "description": {"validators": [Optional()]},
+        "amount": {"validators": [NumberRange(min=CENT)]},
+        # Starts empty, so nobody saves the first one of the list by mistake.
+        "subcategory": {"allow_blank": True, "validators": [DataRequired()]},
+        "share_factor": {"validators": [NumberRange(min=0, max=1)]},
+        "emoji": {"validators": [Optional()]},
+    }
+
+
+class ExpenseAdmin(TableAdmin, model=Expense):
+    """Expenses, with a box that makes them personal."""
+
+    form_columns = [
+        Expense.occurred_on,
+        Expense.description,
+        Expense.amount,
+        Expense.person,
+        Expense.subcategory,
+    ]
+    form_overrides = {"person": SelectField}
+    column_list = [
+        Expense.occurred_on,
+        Expense.description,
+        Expense.amount,
+        Expense.person,
+        Expense.subcategory,
+        "is_personal",
+        Expense.share_factor,
+        Expense.share_reference,
+        Expense.share_other,
+    ]
+    column_searchable_list = [Expense.description]
+    column_sortable_list = [Expense.occurred_on, Expense.amount]
+    column_default_sort = [(Expense.occurred_on, True), (Expense.id, True)]
+
+    async def scaffold_form(self, rules: Sequence[Any] | None = None) -> type[Form]:
+        """Add a box that is not a column: it sets the share factor."""
+        form = await super().scaffold_form(rules)
+        box = BooleanField("Personal", description="The person who paid bears all of it.")
+        return type("ExpenseForm", (form,), {"is_personal": box})
+
+    async def get_form_data_for_edit(self, obj: Any) -> dict[str, Any]:
+        """Tick the box of a personal expense."""
+        return await super().get_form_data_for_edit(obj) | {"is_personal": obj.is_personal}
+
+    async def on_model_change(
+        self,
+        data: dict[str, Any],
+        model: Any,
+        is_created: bool,
+        request: Request,
+        session: Session | AsyncSession | None = None,
+    ) -> None:
+        """Turn the box into a share factor. None takes the one of the category."""
+        if data.pop("is_personal"):
+            data["share_factor"] = PERSONAL_FACTOR[data["person"]]
+        elif is_created or model.is_personal:
+            data["share_factor"] = None
+
+
+class SettlementAdmin(TableAdmin, model=Settlement):
+    """Paybacks between the two people."""
+
+    column_list = form_columns = [
+        Settlement.occurred_on,
+        Settlement.amount,
+        Settlement.person,
+    ]
+    form_overrides = {"person": SelectField}
+    column_default_sort = [(Settlement.occurred_on, True), (Settlement.id, True)]
+
+
+class CategoryAdmin(TableAdmin, model=Category):
+    """Categories and their share factors."""
+
+    name_plural = "Categories"
+    column_list = [Category.emoji, Category.name, Category.share_factor]
+    form_columns = [Category.name, Category.emoji, Category.share_factor]
+
+
+class SubcategoryAdmin(TableAdmin, model=Subcategory):
+    """Subcategories, each in one category."""
+
+    name_plural = "Subcategories"
+    column_list = [Subcategory.emoji, Subcategory.name, Subcategory.category]
+    column_searchable_list = [Subcategory.name]
+    form_columns = [Subcategory.name, Subcategory.emoji, Subcategory.category]
+
+
 def create_app(settings: Settings, engine: Engine) -> Starlette:
     """Build the admin web app.
 
@@ -76,102 +184,6 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
     Starlette
         App with the pages under ``/admin``.
     """
-
-    class TableAdmin(ModelView):
-        """Labels and checks by column name, the same in every table."""
-
-        column_labels = {
-            "occurred_on": "Date",
-            "description": "Description",
-            "amount": "Amount",
-            "person": "Paid by",
-            "subcategory": "Subcategory",
-            "share_reference": "Reference person's share",
-            "share_other": "Other person's share",
-            "share_factor": "Part the reference person owes (0 to 1)",
-            "is_personal": "Personal",
-            "category": "Category",
-            "emoji": "Emoji",
-            "name": "Name",
-        }
-        form_args = {
-            "person": {"choices": [REFERENCE, OTHER]},
-            "description": {"validators": [Optional()]},
-            "amount": {"validators": [NumberRange(min=CENT)]},
-            # Starts empty, so nobody saves the first one of the list by mistake.
-            "subcategory": {"allow_blank": True, "validators": [DataRequired()]},
-            "share_factor": {"validators": [NumberRange(min=0, max=1)]},
-            "emoji": {"validators": [Optional()]},
-        }
-
-    class ExpenseAdmin(TableAdmin, model=Expense):
-        form_columns = [
-            Expense.occurred_on,
-            Expense.description,
-            Expense.amount,
-            Expense.person,
-            Expense.subcategory,
-        ]
-        form_overrides = {"person": SelectField}
-        column_list = [
-            Expense.occurred_on,
-            Expense.description,
-            Expense.amount,
-            Expense.person,
-            Expense.subcategory,
-            "is_personal",
-            Expense.share_factor,
-            Expense.share_reference,
-            Expense.share_other,
-        ]
-        column_searchable_list = [Expense.description]
-        column_sortable_list = [Expense.occurred_on, Expense.amount]
-        column_default_sort = [(Expense.occurred_on, True), (Expense.id, True)]
-
-        async def scaffold_form(self, rules: Sequence[Any] | None = None) -> type[Form]:
-            """Add a box that is not a column: it sets the share factor."""
-            form = await super().scaffold_form(rules)
-            box = BooleanField("Personal", description="The person who paid bears all of it.")
-            return type("ExpenseForm", (form,), {"is_personal": box})
-
-        async def get_form_data_for_edit(self, obj: Any) -> dict[str, Any]:
-            """Tick the box of a personal expense."""
-            return await super().get_form_data_for_edit(obj) | {"is_personal": obj.is_personal}
-
-        async def on_model_change(
-            self,
-            data: dict[str, Any],
-            model: Any,
-            is_created: bool,
-            request: Request,
-            session: Session | AsyncSession | None = None,
-        ) -> None:
-            """Turn the box into a share factor. None takes the one of the category."""
-            if data.pop("is_personal"):
-                data["share_factor"] = PERSONAL_FACTOR[data["person"]]
-            elif is_created or model.is_personal:
-                data["share_factor"] = None
-
-    class SettlementAdmin(TableAdmin, model=Settlement):
-        column_list = form_columns = [
-            Settlement.occurred_on,
-            Settlement.amount,
-            Settlement.person,
-        ]
-        form_overrides = {"person": SelectField}
-        column_default_sort = [(Settlement.occurred_on, True), (Settlement.id, True)]
-
-    class CategoryAdmin(TableAdmin, model=Category):
-        name_plural = "Categories"
-        column_list = [Category.emoji, Category.name, Category.share_factor]
-        form_columns = [Category.name, Category.emoji, Category.share_factor]
-
-    class SubcategoryAdmin(TableAdmin, model=Subcategory):
-        name_plural = "Subcategories"
-        column_list = [Subcategory.emoji, Subcategory.name, Subcategory.category]
-        column_searchable_list = [Subcategory.name]
-        form_columns = [Subcategory.name, Subcategory.emoji, Subcategory.category]
-
     app = Starlette()
     admin = Admin(app, engine, title="Expenses", authentication_backend=Login(settings))
     for view in (ExpenseAdmin, SettlementAdmin, CategoryAdmin, SubcategoryAdmin):

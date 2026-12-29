@@ -29,7 +29,7 @@ READ_BY_COMPOSE = {
 
 def test_defaults(env):
     s = Settings.from_env({k: v for k, v in env.items() if k not in ("DATA_DIR", "CONFIG_DIR")})
-    assert (s.locale.language, s.locale.currency, s.locale.timezone) == (
+    assert (s.locale.language, s.locale.currency, s.locale.timezone.key) == (
         "Italiano",
         "EUR",
         "Europe/Rome",
@@ -89,6 +89,13 @@ def test_blank_optional_uses_default(env):
 def test_missing_required_names_the_variable(env, name):
     with pytest.raises(SystemExit, match=name):
         Settings.from_env({k: v for k, v in env.items() if k != name})
+
+
+@pytest.mark.parametrize("name", ["TELEGRAM_BOT_TOKEN", "ADMIN_PASSWORD", "ADMIN_SECRET"])
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_blank_secret_is_refused(env, name, blank):
+    with pytest.raises(SystemExit, match=name):
+        Settings.from_env(env | {name: blank})
 
 
 @pytest.mark.parametrize(

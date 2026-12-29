@@ -49,7 +49,7 @@ def render_card(
     people = settings.people.both
     with Session(engine) as session:
         if card.tool == "add_settlement":
-            payer, payee = sorted(people, key=lambda person: person.name != args["payer"])
+            payer, payee = people if people[0].name == args["payer"] else reversed(people)
             line = texts.settlement_line.format(
                 payer=_format_name(payer), payee=_format_name(payee)
             )
