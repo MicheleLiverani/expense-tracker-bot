@@ -13,6 +13,7 @@ from expense_bot.tools import (
     InvalidWrite,
     build_tools,
     check_write,
+    is_allowed,
 )
 from tests.fakes import ANNA, BRUNO, GROUP
 
@@ -22,10 +23,7 @@ SHARED = NEW | {"payer": "Bruno"}
 
 @pytest.fixture
 def tools(engine, settings, texts):
-    def _tools(ctx):
-        return {tool.name: tool for tool in build_tools(engine, settings, texts, ctx.kind)}
-
-    return _tools
+    return {tool.name: tool for tool in build_tools(engine, settings, texts)}
 
 
 @pytest.fixture
@@ -40,7 +38,7 @@ def run(tools):
             store=None,
         )
         call = {"type": "tool_call", "id": "call", "name": name, "args": args}
-        tool = tools(ctx)[name]
+        tool = tools[name]
         if "runtime" in tool.get_input_schema().model_fields:
             call["args"] = args | {"runtime": runtime}
         return tool.invoke(call)
@@ -51,7 +49,7 @@ def run(tools):
 @pytest.fixture
 def check(engine, settings, tools):
     def _check(ctx, name, **args):
-        return check_write(engine, settings, tools(ctx)[name], args)
+        return check_write(engine, settings, tools[name], args)
 
     return _check
 
@@ -67,15 +65,17 @@ def rows(engine):
 
 def test_toolsets(tools):
     read = {"get_balance", "query_expenses", "export_report"}
-    assert set(tools(GROUP)) == read | {"add_shared_expense", "add_settlement"}
-    assert set(tools(ANNA)) == read | {"add_personal_expense"}
-    assert (set(tools(GROUP)) | set(tools(ANNA))) - read == WRITE_TOOLS
+    assert set(tools) - WRITE_TOOLS == read
+    allowed = {ctx.kind: {n for n in tools if is_allowed(n, ctx.kind)} for ctx in (GROUP, ANNA)}
+    assert allowed == {
+        "shared": read | {"add_shared_expense", "add_settlement"},
+        "personal": read | {"add_personal_expense"},
+    }
 
 
 def test_model_cannot_see_the_context(tools):
-    for ctx in (GROUP, ANNA):
-        for tool in tools(ctx).values():
-            assert "runtime" not in tool.tool_call_schema.model_fields
+    for tool in tools.values():
+        assert "runtime" not in tool.tool_call_schema.model_fields
 
 
 def test_add_shared(run, rows):

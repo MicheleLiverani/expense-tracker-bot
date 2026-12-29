@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from expense_bot.config import Settings, Texts
 from expense_bot.db import (
     MAX_AMOUNT,
+    PERSONAL,
     PERSONAL_FACTOR,
     SHARED,
     Expense,
@@ -26,7 +27,11 @@ from expense_bot.db import (
 from expense_bot.queries import run_query
 from expense_bot.report import build_report
 
-WRITE_TOOLS = frozenset({"add_shared_expense", "add_personal_expense", "add_settlement"})
+WRITE_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
+    SHARED: frozenset({"add_shared_expense", "add_settlement"}),
+    PERSONAL: frozenset({"add_personal_expense"}),
+}
+WRITE_TOOLS = frozenset[str]().union(*WRITE_TOOLS_BY_KIND.values())
 
 Amount = Annotated[
     float, Field(gt=0, lt=MAX_AMOUNT, allow_inf_nan=False, description="Total, as a number")
@@ -66,8 +71,13 @@ class InvalidWrite(Exception):
     """A write the model must correct. The message tells it how."""
 
 
-def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) -> list[BaseTool]:
-    """Build the tools for one kind of chat.
+def is_allowed(tool_name: str, kind: Kind) -> bool:
+    """Tell whether a kind of chat can use a tool. Read tools work in every chat."""
+    return tool_name not in WRITE_TOOLS or tool_name in WRITE_TOOLS_BY_KIND[kind]
+
+
+def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTool]:
+    """Build the tools for every kind of chat.
 
     The write tools expect arguments that went through `check_write`.
 
@@ -79,8 +89,6 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) ->
         Gives people, currency and limits.
     texts : Texts
         Used by the Excel report.
-    kind : {"shared", "personal"}
-        Kind of chat.
 
     Returns
     -------
@@ -183,10 +191,14 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts, kind: Kind) ->
             return f"No shared expenses from {first} to {last}. No file was sent.", None
         return f"The file from {first} to {last} is being sent.", str(path)
 
-    writes: list[BaseTool] = (
-        [add_shared_expense, add_settlement] if kind == SHARED else [add_personal_expense]
-    )
-    return [*writes, get_balance, query_expenses, export_report]
+    return [
+        add_shared_expense,
+        add_settlement,
+        add_personal_expense,
+        get_balance,
+        query_expenses,
+        export_report,
+    ]
 
 
 def check_write(
