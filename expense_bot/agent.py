@@ -143,7 +143,11 @@ class Conversation:
         """
         content = f"{ctx.person}: {text}" if ctx.kind == SHARED else text
         messages = await self._run(ctx, {"messages": [HumanMessage(content)]}, "exit")
-        return _build_turn(messages, await self.get_open_cards(ctx))
+        turn = _build_turn(messages, await self.get_open_cards(ctx))
+        # The model can answer nothing, or make a call too broken to run. Do not stay silent.
+        if not (turn.reply or turn.cards or turn.reports):
+            return replace(turn, reply=self._error)
+        return turn
 
     async def decide_card(
         self, ctx: ChatContext, card_id: str, approve: bool
