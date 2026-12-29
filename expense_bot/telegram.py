@@ -68,18 +68,21 @@ def create_chat_context(
 
 
 class Bot:
-    """Telegram handlers.
+    """Connect Telegram updates to the conversation.
+
+    Updates from anyone but the two people, or from any other chat, are ignored. A new
+    message cancels the cards still open in its chat.
 
     Parameters
     ----------
     engine : Engine
         The expenses database, used to draw cards.
     settings : Settings
-        Gives access rules and limits.
+        Gives the people, the group, the message limit and the timezone.
     texts : Texts
-        Everything shown that the model does not write.
+        Button labels, card marks and fixed replies.
     conversation : Conversation
-        The agent.
+        Answers messages, and saves or cancels cards.
     """
 
     def __init__(
@@ -89,36 +92,48 @@ class Bot:
         self._settings = settings
         self._texts = texts
         self._conversation = conversation
-        self._sent: dict[str, Message] = {}  # open cards, to mark them when superseded
+        self._card_messages: dict[str, Message] = {}  # open cards, to mark them when superseded
 
     async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Cancel open cards, then answer a new message."""
-        access = self._check_access(update)
+        # Verify that the sender and the chat are allowed, and get the chat and its context.
+        allowed = self._get_allowed_chat(update)
+        # Take the message out of the update.
         message = update.effective_message
-        if access is None or message is None or not message.text:
+        # Ignore strangers, other chats, and updates without text. They get no reply.
+        if allowed is None or message is None or not message.text:
             return
-        chat, ctx = access
+        # Separate where to reply (chat) from who is writing, where and on which day (ctx).
+        chat, ctx = allowed
+        # Read the maximum message length from the settings.
         limit = self._settings.limits.max_message_chars
+        # Refuse a message that is too long, before it cancels cards or reaches the model.
         if len(message.text) > limit:
             await chat.send_message(self._texts.too_long.format(max=limit))
             return
+        # Cancel the cards still open in this chat, and go through them one by one.
         for card in await self._conversation.cancel_open_cards(ctx):
-            if sent := self._sent.pop(card.id, None):
+            # Take the Telegram message that shows the card. After a restart there is none.
+            if sent := self._card_messages.pop(card.id, None):
+                # Mark it as cancelled, which also removes its buttons. If Telegram refuses the
+                # edit, go on: the card is cancelled anyway.
                 with suppress(TelegramError):
                     await sent.edit_text(f"{sent.text}\n\n{self._texts.cancelled}")
+        # Let the agent handle the text. The turn holds its reply, new cards and files.
         turn = await self._conversation.answer_message(ctx, message.text)
+        # Send all of that to the chat.
         await self._send_turn(chat, ctx, turn)
 
     async def on_tap(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Save or cancel a card."""
-        access = self._check_access(update)
+        allowed = self._get_allowed_chat(update)
         query = update.callback_query
-        if access is None or query is None or not query.data:
+        if allowed is None or query is None or not query.data:
             return
-        chat, ctx = access
+        chat, ctx = allowed
         action, card_id = query.data.split(":", 1)
         result = await self._conversation.decide_card(ctx, card_id, approve=action == SAVE)
-        self._sent.pop(card_id, None)
+        self._card_messages.pop(card_id, None)
         # No result means the card was already saved or cancelled, but its buttons were still
         # visible: two quick taps, a failed edit, or a restart. Say so, then remove them.
         # Telegram refuses answers to old taps. The decision counts anyway.
@@ -146,12 +161,12 @@ class Bot:
         logger.error("Update failed", exc_info=context.error)
         if update is None:
             return
-        if access := self._check_access(update):
-            chat, _ = access
+        if allowed := self._get_allowed_chat(update):
+            chat, _ = allowed
             await chat.send_message(self._texts.error)
 
-    def _check_access(self, update: Any) -> tuple[Chat, ChatContext] | None:
-        """Return the chat and its context, or None when access is refused."""
+    def _get_allowed_chat(self, update: Any) -> tuple[Chat, ChatContext] | None:
+        """Return the chat and its context, or None if this person or chat is not allowed."""
         chat, user = update.effective_chat, update.effective_user
         if chat is None or user is None:
             return None
@@ -185,7 +200,7 @@ class Bot:
                 InlineKeyboardButton(self._texts.save, callback_data=f"{SAVE}:{card.id}"),
                 InlineKeyboardButton(self._texts.cancel, callback_data=f"{CANCEL}:{card.id}"),
             ]
-            self._sent[card.id] = await chat.send_message(
+            self._card_messages[card.id] = await chat.send_message(
                 text, reply_markup=InlineKeyboardMarkup([buttons])
             )
 

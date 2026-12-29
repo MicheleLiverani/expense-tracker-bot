@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
@@ -12,6 +13,7 @@ from expense_bot.db import (
     Expense,
     Settlement,
     Subcategory,
+    compute_balance,
     find_by_name,
 )
 
@@ -40,7 +42,6 @@ def form(engine):
     with Session(engine) as session:
         sub = find_by_name(session, Subcategory, "Supermercato")
         return {
-            "kind": "shared",
             "occurred_on": "2026-12-26",
             "description": "",
             "amount": "20.00",
@@ -56,6 +57,11 @@ def expenses(engine):
             (str(e.amount), str(e.share_reference), e.description)
             for e in session.scalars(select(Expense))
         ]
+
+
+def balance(engine):
+    with Session(engine) as session:
+        return compute_balance(session)
 
 
 @pytest.mark.parametrize("page", ["/admin/", "/admin/expense/list", "/admin/expense/create"])
@@ -93,7 +99,62 @@ def test_edit_expense_recomputes(logged_in, engine, form, add):
     assert expenses(engine) == [("30.00", "19.19", "Coop")]
 
 
-@pytest.mark.parametrize("bad", [{"amount": "0"}, {"kind": "other"}, {"person": "Anna"}])
+PERSONAL = {"is_personal": "y"}
+
+
+@pytest.mark.parametrize(("person", "share"), [(REFERENCE, "20.00"), (OTHER, "0.00")])
+def test_ticked_box_creates_a_personal_expense(logged_in, engine, form, person, share):
+    logged_in.post("/admin/expense/create", data=form | PERSONAL | {"person": person})
+    assert expenses(engine) == [("20.00", share, "")]
+    assert balance(engine) == 0
+
+
+@pytest.mark.parametrize("personal", [True, False])
+def test_box_shows_whether_the_expense_is_personal(logged_in, add, personal):
+    page = logged_in.get(f"/admin/expense/edit/{add(share_factor=Decimal(int(personal)))}").text
+    box = re.search(r'<input[^>]*name="is_personal"[^>]*>', page)
+    assert box
+    assert ("checked" in box[0]) is personal
+    assert 'name="share_factor"' not in page
+
+
+def test_box_changes_an_expense_both_ways(logged_in, engine, form, add):
+    url = f"/admin/expense/edit/{add()}"
+    logged_in.post(url, data=form | PERSONAL)
+    assert expenses(engine) == [("20.00", "20.00", "")]
+    logged_in.post(url, data=form)
+    assert expenses(engine) == [("20.00", "12.80", "")]
+
+
+def test_changing_the_payer_keeps_personal(logged_in, engine, form, add):
+    url = f"/admin/expense/edit/{add(share_factor=Decimal(1))}"
+    logged_in.post(url, data=form | PERSONAL | {"person": OTHER})
+    assert expenses(engine) == [("20.00", "0.00", "")]
+    assert balance(engine) == 0
+
+
+def test_editing_a_shared_expense_keeps_its_factor(logged_in, engine, form, add):
+    url = f"/admin/expense/edit/{add(share_factor=Decimal('0.25'))}"
+    logged_in.post(url, data=form | {"description": "Coop"})
+    assert expenses(engine) == [("20.00", "5.00", "Coop")]
+
+
+def test_subcategory_must_be_chosen(logged_in, engine, form):
+    page = logged_in.get("/admin/expense/create").text
+    assert re.search(r'<option selected value="__None">', page)
+    response = logged_in.post("/admin/expense/create", data=form | {"subcategory": "__None"})
+    assert response.status_code == 400
+    assert expenses(engine) == []
+
+
+def test_category_factor_is_mandatory(logged_in, engine):
+    data = {"name": "Animali", "emoji": "", "share_factor": ""}
+    assert logged_in.post("/admin/category/create", data=data).status_code == 400
+    with Session(engine) as session:
+        assert not session.scalars(select(Category).filter_by(name="Animali")).all()
+
+
+@pytest.mark.parametrize("bad", [{"amount": "0"}, {"person": "Anna"}])
 def test_invalid_expense_refused(logged_in, engine, form, bad):
     logged_in.post("/admin/expense/create", data=form | bad)
     assert expenses(engine) == []

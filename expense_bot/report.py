@@ -12,7 +12,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER, REFERENCE, Settings, Texts
-from expense_bot.db import SHARED, Expense, Settlement
+from expense_bot.db import Expense, Settlement
 
 PAID_BY_REFERENCE = PatternFill("solid", fgColor="ADD8E6")
 PAID_BY_OTHER = PatternFill("solid", fgColor="FFC0CB")
@@ -45,7 +45,7 @@ def build_report(
             *session.scalars(
                 select(Expense)
                 .where(Expense.occurred_on.between(since, until))
-                .where(Expense.kind == SHARED)
+                .where(~Expense.is_personal)
             ),
             *session.scalars(
                 select(Settlement).where(Settlement.occurred_on.between(since, until))

@@ -6,7 +6,7 @@ from langchain.tools import ToolRuntime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from expense_bot.config import OTHER
+from expense_bot.config import OTHER, REFERENCE
 from expense_bot.db import Expense, Settlement, Subcategory
 from expense_bot.tools import (
     WRITE_TOOLS,
@@ -82,15 +82,16 @@ def test_add_shared(run, rows):
     result = run(GROUP, "add_shared_expense", **SHARED, description="Eurospin")
     assert result.status == "success"
     (saved,) = rows()
-    assert (saved.kind, saved.person) == ("shared", OTHER)
+    assert (saved.is_personal, saved.person) == (False, OTHER)
     assert (saved.amount, saved.share_reference) == (Decimal("20.00"), Decimal("12.80"))
     assert (saved.description, saved.occurred_on) == ("Eurospin", date(2026, 12, 26))
 
 
-def test_add_personal_owner_from_context(run, rows):
-    run(BRUNO, "add_personal_expense", **NEW)
+@pytest.mark.parametrize(("ctx", "person"), [(ANNA, REFERENCE), (BRUNO, OTHER)])
+def test_add_personal_owner_from_context(run, rows, ctx, person):
+    run(ctx, "add_personal_expense", **NEW)
     (saved,) = rows()
-    assert (saved.kind, saved.person, saved.share_reference) == ("personal", OTHER, None)
+    assert (saved.is_personal, saved.person) == (True, person)
 
 
 def test_settlement(run, rows):

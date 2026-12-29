@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER, REFERENCE
 from expense_bot.db import (
+    PERSONAL_FACTOR,
     Category,
     Expense,
     Settlement,
@@ -46,6 +47,13 @@ def test_seed_once(engine, settings, session):
     assert find_by_name(session, Subcategory, "Spesa").category.name == "Spesa e Alimentari"
 
 
+def test_database_of_an_older_version_is_refused(engine, settings):
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE expenses ADD COLUMN kind VARCHAR(8)")
+    with pytest.raises(SystemExit, match="older version"):
+        init_db(engine, settings)
+
+
 def test_no_income_or_fallback_in_seed(session):
     names = set(session.scalars(select(Category.name))) | set(
         session.scalars(select(Subcategory.name))
@@ -71,7 +79,6 @@ def test_shares_are_not_stored(engine):
 def test_database_rounds_like_split_amount(session):
     subcategory = find_by_name(session, Subcategory, "Supermercato")
     common = {
-        "kind": "shared",
         "person": REFERENCE,
         "occurred_on": date(2026, 12, 26),
         "subcategory_id": subcategory.id,
@@ -88,8 +95,39 @@ def test_database_rounds_like_split_amount(session):
     assert [r for r in rows if split_amount(r[0], r[1]) != (r[2], r[3])] == []
 
 
-def test_personal_has_no_shares(session, add):
-    assert shares(session.get(Expense, add(kind="personal"))) == (None, None, None)
+@pytest.mark.parametrize(
+    ("person", "expected"),
+    [(REFERENCE, (D(1), D("20.00"), D("0.00"))), (OTHER, (D(0), D("0.00"), D("20.00")))],
+)
+def test_personal_is_borne_by_the_payer(session, add, person, expected):
+    expense = session.get(Expense, add(person=person, share_factor=PERSONAL_FACTOR[person]))
+    assert expense.is_personal
+    assert shares(expense) == expected
+    assert compute_balance(session) == 0
+
+
+@pytest.mark.parametrize(
+    ("person", "factor", "personal"),
+    [
+        (REFERENCE, "1", True),
+        (OTHER, "0", True),
+        (REFERENCE, "0", False),
+        (OTHER, "1", False),
+        (REFERENCE, "0.9999", False),
+        (OTHER, "0.0001", False),
+    ],
+)
+def test_is_personal_agrees_in_python_and_sql(session, add, person, factor, personal):
+    expense = session.get(Expense, add(person=person, share_factor=D(factor)))
+    assert expense.is_personal is personal
+    assert session.scalars(select(Expense).where(Expense.is_personal)).all() == (
+        [expense] if personal else []
+    )
+
+
+def test_full_factor_is_owed_when_the_other_person_pays(session, add):
+    add("20.00", person=OTHER, share_factor=D(1))
+    assert compute_balance(session) == D("-20.00")
 
 
 def test_amount_edit_recomputes(session, add):
@@ -116,12 +154,59 @@ def test_moving_subcategory_applies_new_factor(session, add):
     assert shares(expense) == (D("0.5"), D("10.00"), D("10.00"))
 
 
-def test_kind_change_sets_or_clears_shares(session, add):
-    expense = session.get(Expense, add())
-    expense.kind = "personal"
+@pytest.mark.parametrize("person", [REFERENCE, OTHER])
+def test_moving_subcategory_keeps_personal(session, add, person):
+    factor = PERSONAL_FACTOR[person]
+    expense = session.get(Expense, add(person=person, share_factor=factor))
+    expense.subcategory = find_by_name(session, Subcategory, "Ristoranti e Bar")
     session.commit()
-    assert shares(expense) == (None, None, None)
-    expense.kind = "shared"
+    assert expense.is_personal
+
+
+@pytest.mark.parametrize(("old", "new"), [(REFERENCE, OTHER), (OTHER, REFERENCE)])
+@pytest.mark.parametrize("subcategory", ["Supermercato", "Ristoranti e Bar"])
+def test_changing_the_payer_keeps_personal(session, add, old, new, subcategory):
+    expense = session.get(Expense, add(person=old, share_factor=PERSONAL_FACTOR[old]))
+    session.commit()  # forgets the loaded values, so the old payer must be read again
+    expense.person = new
+    expense.subcategory = find_by_name(session, Subcategory, subcategory)
+    session.commit()
+    assert expense.is_personal
+    assert compute_balance(session) == 0
+
+
+def test_changing_the_payer_keeps_a_shared_factor(session, add):
+    expense = session.get(Expense, add())
+    expense.person = OTHER
+    session.commit()
+    assert shares(expense) == (D("0.6398"), D("12.80"), D("7.20"))
+
+
+def test_factor_is_rounded_to_what_the_column_holds(session, add):
+    expense = session.get(Expense, add(share_factor=D("0.99999")))
+    assert expense.is_personal
+    assert session.scalars(select(Expense).where(Expense.is_personal)).all() == [expense]
+
+
+def test_factor_edited_with_the_payer_is_kept(session, add):
+    expense = session.get(Expense, add(share_factor=D(1)))
+    expense.person = OTHER
+    expense.share_factor = D("0.5")
+    session.commit()
+    assert expense.share_factor == D("0.5")
+
+
+def test_factor_edited_with_the_subcategory_is_kept(session, add):
+    expense = session.get(Expense, add())
+    expense.subcategory = find_by_name(session, Subcategory, "Ristoranti e Bar")
+    expense.share_factor = D("0.25")
+    session.commit()
+    assert expense.share_factor == D("0.25")
+
+
+def test_empty_factor_means_the_category_one(session, add):
+    expense = session.get(Expense, add(share_factor=D(1)))
+    expense.share_factor = None
     session.commit()
     assert shares(expense) == (D("0.6398"), D("12.80"), D("7.20"))
 
@@ -129,7 +214,8 @@ def test_kind_change_sets_or_clears_shares(session, add):
 def test_balance(session, add):
     add("20.00", "Supermercato", person=REFERENCE)
     add("10.00", "Ristoranti e Bar", person=OTHER)
-    add("99.00", kind="personal")
+    add("99.00", share_factor=D(1))
+    add("99.00", person=OTHER, share_factor=D(0))
     assert compute_balance(session) == D("2.20")
 
     payback = Settlement(occurred_on=date(2026, 12, 27), amount=D("2.20"), person=OTHER)
@@ -150,9 +236,15 @@ def test_non_positive_amount_rejected(session, add, amount):
         session.commit()
 
 
-def test_unknown_kind_rejected(add):
+@pytest.mark.parametrize("factor", ["-0.1", "1.1"])
+def test_factor_out_of_range_rejected(add, factor):
     with pytest.raises(IntegrityError):
-        add(kind="unknown")
+        add(share_factor=D(factor))
+
+
+def test_every_expense_column_is_mandatory(engine):
+    columns = inspect(engine).get_columns("expenses")
+    assert [column["name"] for column in columns if column["nullable"]] == []
 
 
 def test_unknown_person_rejected(session, add):

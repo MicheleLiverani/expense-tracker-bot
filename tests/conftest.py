@@ -96,7 +96,6 @@ def add(engine):
 
     def _add(amount="20.00", subcategory="Supermercato", person=REFERENCE, **fields):
         values = {
-            "kind": "shared",
             "description": "Eurospin",
             "occurred_on": date(2026, 12, 26),
         } | fields

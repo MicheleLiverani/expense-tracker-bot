@@ -7,18 +7,21 @@ from typing import Any, Literal
 import yaml
 from sqlalchemy import (
     CheckConstraint,
+    ColumnElement,
     Computed,
     Connection,
     Engine,
     ForeignKey,
     Numeric,
     String,
+    case,
     create_engine,
     event,
     func,
     inspect,
     select,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
@@ -37,6 +40,10 @@ CENT = Decimal("0.01")
 MONEY = Numeric(10, 2)
 MAX_AMOUNT = 10**8  # what a MONEY column can hold
 FACTOR = Numeric(5, 4)
+FACTOR_STEP = Decimal("0.0001")  # the smallest step a FACTOR column can hold
+FACTOR_RANGE = "share_factor BETWEEN 0 AND 1"
+# With these factors the payer bears the whole expense, which makes it personal.
+PERSONAL_FACTOR: dict[str, Decimal] = {REFERENCE: Decimal(1), OTHER: Decimal(0)}
 KNOWN_PERSON = f"person IN ('{REFERENCE}', '{OTHER}')"
 
 # The same half-up rounding as split_amount, in whole cents because SQLite rounds floats.
@@ -76,7 +83,7 @@ class Category(Named, Base):
         back_populates="category", passive_deletes="all"
     )
 
-    __table_args__ = (CheckConstraint("share_factor BETWEEN 0 AND 1", "factor_in_range"),)
+    __table_args__ = (CheckConstraint(FACTOR_RANGE, "factor_in_range"),)
 
 
 class Subcategory(Named, Base):
@@ -102,7 +109,7 @@ class Entry:
     id: Mapped[int] = mapped_column(primary_key=True, sort_order=-1)
     occurred_on: Mapped[date]
     amount: Mapped[Decimal] = mapped_column(MONEY)
-    person: Mapped[str] = mapped_column(String(9))
+    person: Mapped[str] = mapped_column(String(9), active_history=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -110,27 +117,37 @@ class Expense(Entry, Base):
     """A shared or personal expense.
 
     It keeps the share factor of its day. SQLite calculates the shares when they are read.
+    It is personal when the person who paid bears all of it.
     """
 
     __tablename__ = "expenses"
 
-    kind: Mapped[str] = mapped_column(String(8))
     description: Mapped[str] = mapped_column(String(200), default="")
     subcategory_id: Mapped[int] = mapped_column(ForeignKey("subcategories.id"))
     subcategory: Mapped[Subcategory] = relationship(back_populates="expenses")
-    share_factor: Mapped[Decimal | None] = mapped_column(FACTOR)
-    share_reference: Mapped[Decimal | None] = mapped_column(
+    share_factor: Mapped[Decimal] = mapped_column(FACTOR)
+    share_reference: Mapped[Decimal] = mapped_column(
         MONEY, Computed(SHARE_REFERENCE, persisted=False)
     )
-    share_other: Mapped[Decimal | None] = mapped_column(
+    share_other: Mapped[Decimal] = mapped_column(
         MONEY, Computed("ROUND(amount - share_reference, 2)", persisted=False)
     )
 
     __table_args__ = (
         CheckConstraint("amount > 0", "expense_amount_positive"),
-        CheckConstraint(f"kind IN ('{SHARED}', '{PERSONAL}')", "known_kind"),
+        CheckConstraint(FACTOR_RANGE, "expense_factor_in_range"),
         CheckConstraint(KNOWN_PERSON, "known_expense_person"),
     )
+
+    @hybrid_property
+    def is_personal(self) -> bool:
+        """Whether the person who paid bears all of it. Works in queries too."""
+        return self.share_factor == PERSONAL_FACTOR.get(self.person)
+
+    @is_personal.inplace.expression
+    @classmethod
+    def _is_personal_in_sql(cls) -> ColumnElement[bool]:
+        return cls.share_factor == case(PERSONAL_FACTOR, value=cls.person)
 
 
 class Settlement(Entry, Base):
@@ -177,29 +194,38 @@ def split_amount(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
 @event.listens_for(Expense, "before_insert")
 @event.listens_for(Expense, "before_update")
 def _set_share_factor(_: Mapper[Any], connection: Connection, expense: Expense) -> None:
-    """Copy the factor of the category, so changing it later keeps old expenses as they are."""
-    if expense.kind != SHARED:
-        expense.share_factor = None
-        return
-    moved = inspect(expense).attrs.subcategory_id.history.has_changes()
-    factor = expense.share_factor
-    if factor is None or moved:
-        factor = connection.execute(
+    """Copy the factor of the category, so changing it later keeps old expenses as they are.
+
+    A factor given by hand stays. A personal expense stays personal when its subcategory or the
+    person who paid changes.
+    """
+    expense.amount = to_money(expense.amount)
+    fields = inspect(expense).attrs
+    if expense.share_factor is not None:
+        if fields.share_factor.history.has_changes():
+            expense.share_factor = expense.share_factor.quantize(FACTOR_STEP, ROUND_HALF_UP)
+            return
+        old_person = next(iter(fields.person.history.deleted or ()), expense.person)
+        if expense.share_factor == PERSONAL_FACTOR[old_person]:
+            expense.share_factor = PERSONAL_FACTOR[expense.person]
+            return
+    if expense.share_factor is None or fields.subcategory_id.history.has_changes():
+        expense.share_factor = connection.execute(
             select(Category.share_factor)
             .join(Subcategory)
             .where(Subcategory.id == expense.subcategory_id)
         ).scalar_one()
-    expense.amount = to_money(expense.amount)
-    expense.share_factor = factor
 
 
 def compute_balance(session: Session) -> Decimal:
-    """Compute what the other person owes the reference person. Negative means the opposite."""
+    """Compute what the other person owes the reference person. Negative means the opposite.
+
+    Personal expenses add nothing, because nobody owes a part of them.
+    """
     balance = Decimal(0)
-    for expense in session.scalars(select(Expense).filter_by(kind=SHARED)):
+    for expense in session.scalars(select(Expense)):
         is_reference = expense.person == REFERENCE
-        owed = expense.share_other if is_reference else -(expense.share_reference or 0)
-        balance += owed or 0
+        balance += expense.share_other if is_reference else -expense.share_reference
     for payback in session.scalars(select(Settlement)):
         balance += payback.amount if payback.person == REFERENCE else -payback.amount
     return balance
@@ -237,8 +263,18 @@ def init_db(engine: Engine, settings: Settings) -> None:
         The expenses database.
     settings : Settings
         Gives the folder that contains ``seed.yaml``.
+
+    Raises
+    ------
+    SystemExit
+        If the file was made by an older version, whose table cannot store new expenses.
     """
     Base.metadata.create_all(engine)
+    if "kind" in {column["name"] for column in inspect(engine).get_columns("expenses")}:
+        raise SystemExit(
+            f"{settings.app.expenses_db} was made by an older version, with a kind column in "
+            "expenses. Convert it, or delete it if it has no real data."
+        )
     with Session(engine) as session, session.begin():
         if session.scalar(select(func.count()).select_from(Category)):
             return
