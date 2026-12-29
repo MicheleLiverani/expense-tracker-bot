@@ -14,7 +14,7 @@ from langgraph.types import Command, StateSnapshot
 from sqlalchemy import Engine
 
 from expense_bot.config import Settings, Texts
-from expense_bot.db import PERSONAL, SHARED, Kind
+from expense_bot.db import SHARED
 from expense_bot.middleware import CANCELLED, build_middleware, is_cancelled
 from expense_bot.tools import ChatContext, build_tools
 
@@ -93,25 +93,22 @@ class Conversation:
     ) -> None:
         self._saver = saver
         self._error = texts.error
-        self._chats: dict[int, Kind] = {
-            settings.telegram.group_id: SHARED,
-            settings.people.reference.id: PERSONAL,
-            settings.people.other.id: PERSONAL,
-        }
-        self._agents: dict[Kind, Any] = {
-            kind: create_agent(
-                model,
-                build_tools(engine, settings, texts, kind),
-                middleware=build_middleware(engine, settings),
-                context_schema=ChatContext,
-                checkpointer=saver,
-            )
-            for kind in (SHARED, PERSONAL)
-        }
+        self._chat_ids = (
+            settings.telegram.group_id,
+            settings.people.reference.id,
+            settings.people.other.id,
+        )
+        self._agent: Any = create_agent(
+            model,
+            build_tools(engine, settings, texts),
+            middleware=build_middleware(engine, settings),
+            context_schema=ChatContext,
+            checkpointer=saver,
+        )
 
     async def get_open_cards(self, ctx: ChatContext) -> list[Card]:
         """Return the cards of this chat that nobody has decided yet."""
-        state = await self._get_state(ctx.chat_id, ctx.kind)
+        state = await self._get_state(ctx.chat_id)
         return [
             Card(
                 id=item.id,
@@ -175,7 +172,7 @@ class Conversation:
             messages = await self._resume(ctx, [card], approve)
         except Exception:
             # The card may be decided even if the model failed afterwards.
-            state = await self._get_state(ctx.chat_id, ctx.kind)
+            state = await self._get_state(ctx.chat_id)
             outcome = _find_outcome(state.values["messages"], card.call_id)
             if outcome is None:
                 raise
@@ -186,17 +183,17 @@ class Conversation:
 
     async def compact_storage(self) -> None:
         """Drop old steps from storage, keeping recent messages and open cards."""
-        for chat_id, kind in self._chats.items():
-            state = await self._get_state(chat_id, kind)
+        for chat_id in self._chat_ids:
+            state = await self._get_state(chat_id)
             messages = state.values.get("messages")
             if messages and not state.interrupts:
                 await self._saver.adelete_thread(str(chat_id))
-                await self._agents[kind].aupdate_state(
+                await self._agent.aupdate_state(
                     _build_run_config(chat_id), {"messages": messages}, as_node="__start__"
                 )
 
-    async def _get_state(self, chat_id: int, kind: Kind) -> StateSnapshot:
-        return await self._agents[kind].aget_state(_build_run_config(chat_id))
+    async def _get_state(self, chat_id: int) -> StateSnapshot:
+        return await self._agent.aget_state(_build_run_config(chat_id))
 
     async def _resume(self, ctx: ChatContext, cards: list[Card], approve: bool) -> list[AnyMessage]:
         """Continue after the same decision on each card."""
@@ -210,7 +207,7 @@ class Conversation:
         self, ctx: ChatContext, step: Any, durability: Literal["sync", "exit"]
     ) -> list[AnyMessage]:
         """Run the agent. "sync" stores every step, so a restart cannot repeat a save."""
-        result = await self._agents[ctx.kind].ainvoke(
+        result = await self._agent.ainvoke(
             step, _build_run_config(ctx.chat_id), context=ctx, durability=durability
         )
         return result["messages"]

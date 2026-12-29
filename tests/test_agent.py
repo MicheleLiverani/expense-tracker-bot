@@ -13,6 +13,8 @@ from expense_bot.db import Expense, Subcategory, find_by_name
 from expense_bot.middleware import build_prompt
 from tests.fakes import ANNA, GROUP, ScriptedModel, calls, query, shared
 
+PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
+
 
 @pytest.fixture
 def amounts(engine):
@@ -168,6 +170,42 @@ def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
     assert "secret detail" not in result.content
 
 
+@pytest.mark.parametrize(
+    ("ctx", "writes"),
+    [
+        (GROUP, {"add_shared_expense", "add_settlement"}),
+        (ANNA, {"add_personal_expense"}),
+    ],
+)
+def test_model_is_offered_the_tools_of_the_chat(talk, ctx, writes):
+    model = ScriptedModel("ciao")
+
+    async def scenario(chat):
+        await chat.answer_message(ctx, "ciao")
+
+    talk(model, scenario)
+    assert model.offered == [{"get_balance", "query_expenses", "export_report"} | writes]
+
+
+@pytest.mark.parametrize(
+    ("ctx", "call"),
+    [
+        (GROUP, ("add_personal_expense", PERSONAL_ARGS)),
+        (ANNA, shared()),
+        (ANNA, ("add_settlement", {"payer": "Anna", "amount": 5, "occurred_on": "2026-12-26"})),
+    ],
+)
+def test_tool_of_another_chat_never_shows_a_card(talk, ctx, call):
+    """A model can call a tool it was not offered."""
+    model = ScriptedModel(calls(call), "Non riesco.")
+
+    async def scenario(chat):
+        assert (await chat.answer_message(ctx, "prova")).cards == []
+
+    talk(model, scenario)
+    assert "does not exist in this chat" in model.seen[1][-1].content
+
+
 def test_interrupted_tool_call_is_repaired(talk):
     model = ScriptedModel("uno", "due")
 
@@ -175,7 +213,7 @@ def test_interrupted_tool_call_is_repaired(talk):
         await chat.answer_message(GROUP, "a")
         config = {"configurable": {"thread_id": str(GROUP.chat_id)}}
         lost = {"messages": [calls(query(), query())]}
-        await chat._agents["shared"].aupdate_state(config, lost, as_node="model")
+        await chat._agent.aupdate_state(config, lost, as_node="model")
         assert (await chat.answer_message(GROUP, "b")).reply == "due"
 
     talk(model, scenario)

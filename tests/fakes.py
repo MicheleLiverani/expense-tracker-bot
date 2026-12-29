@@ -23,15 +23,17 @@ class ScriptedModel(BaseChatModel):
 
     script: list[Any]
     seen: list[Any] = []
+    offered: list[Any] = []
 
     def __init__(self, *script):
-        super().__init__(script=list(script), seen=[])
+        super().__init__(script=list(script), seen=[], offered=[])
 
     @property
     def _llm_type(self):
         return "scripted"
 
     def bind_tools(self, tools, **kwargs):
+        self.offered.append({tool.name for tool in tools})
         return self
 
     def _generate(self, *args, **kwargs):

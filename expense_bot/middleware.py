@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from expense_bot.config import Settings
 from expense_bot.db import Category
 from expense_bot.queries import describe_schema
-from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidWrite, check_write
+from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidWrite, check_write, is_allowed
 
 CANCELLED = "Cancelled by the user. Nothing was saved."
 INTERRUPTED = "Interrupted. Check with query_expenses whether it was saved."
@@ -54,6 +54,17 @@ def stop_after_decision(state: AgentState, runtime: Runtime) -> dict[str, Any] |
     cancelled = any(map(is_cancelled, results))
     all_saved = all(m.name in WRITE_TOOLS and m.status == "success" for m in results)
     return {"jump_to": "end"} if results and (cancelled or all_saved) else None
+
+
+@wrap_model_call
+async def offer_allowed_tools(
+    request: ModelRequest[ChatContext],
+    handler: Callable[[ModelRequest[ChatContext]], Awaitable[ModelResponse]],
+) -> ModelResponse:
+    """Show the model only the tools of this kind of chat."""
+    kind = request.runtime.context.kind
+    tools = [t for t in request.tools if isinstance(t, dict) or is_allowed(t.name, kind)]
+    return await handler(request.override(tools=tools))
 
 
 def _explain_error(error: Exception, request: ToolCallRequest) -> str:
@@ -129,7 +140,8 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
     ) -> ToolMessage | Command:
         call, tool = request.tool_call, request.tool
         ctx = cast("ChatContext", request.runtime.context)
-        if tool is None:
+        # The model can still call a tool it was not offered.
+        if tool is None or not is_allowed(call["name"], ctx.kind):
             raise InvalidWrite("This tool does not exist in this chat.")
         # A cancelled write needs no check, and must be cancelled even if it is not valid now.
         if call["name"] not in WRITE_TOOLS or call["id"] in ctx.cancelled:
@@ -141,6 +153,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         stop_after_decision,
         trim,
         prompt,
+        offer_allowed_tools,
         ModelCallLimitMiddleware(run_limit=settings.model.max_calls, exit_behavior="error"),
         limit_time,
         ToolErrorMiddleware(_explain_error),
