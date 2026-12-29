@@ -1,19 +1,24 @@
 """Admin page to correct expenses and manage categories."""
 
+from collections.abc import Sequence
 from secrets import compare_digest
+from typing import Any
 
 import uvicorn
 from sqladmin import Admin, ModelView
 from sqladmin.authentication import AuthenticationBackend
 from sqlalchemy import Engine
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from starlette.applications import Starlette
 from starlette.requests import Request
-from wtforms import SelectField
-from wtforms.validators import NumberRange, Optional
+from wtforms import BooleanField, Form, SelectField
+from wtforms.validators import DataRequired, NumberRange, Optional
 
 from expense_bot.config import OTHER, REFERENCE, Settings
 from expense_bot.db import (
     CENT,
+    PERSONAL_FACTOR,
     Category,
     Expense,
     Settlement,
@@ -84,6 +89,7 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             "share_reference": "Reference person's share",
             "share_other": "Other person's share",
             "share_factor": "Part the reference person owes (0 to 1)",
+            "is_personal": "Personal",
             "category": "Category",
             "emoji": "Emoji",
             "name": "Name",
@@ -92,6 +98,8 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             "person": {"choices": [REFERENCE, OTHER]},
             "description": {"validators": [Optional()]},
             "amount": {"validators": [NumberRange(min=CENT)]},
+            # Starts empty, so nobody saves the first one of the list by mistake.
+            "subcategory": {"allow_blank": True, "validators": [DataRequired()]},
             "share_factor": {"validators": [NumberRange(min=0, max=1)]},
             "emoji": {"validators": [Optional()]},
         }
@@ -103,26 +111,15 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             Expense.amount,
             Expense.person,
             Expense.subcategory,
-            Expense.share_factor,
         ]
         form_overrides = {"person": SelectField}
-        form_args = TableAdmin.form_args | {
-            "share_factor": {
-                "validators": [Optional(), NumberRange(min=0, max=1)],
-                "description": "Leave it empty to use the one of the category. For a personal "
-                "expense, write 1 if the reference person paid and 0 if the other did. If a "
-                "group expense has 0 or 1 here, empty it after changing its subcategory or who "
-                "paid, to calculate it again.",
-            },
-        }
-        # The column is mandatory, but an empty field is filled in when the expense is saved.
-        form_widget_args = {"share_factor": {"required": False}}
         column_list = [
             Expense.occurred_on,
             Expense.description,
             Expense.amount,
             Expense.person,
             Expense.subcategory,
+            "is_personal",
             Expense.share_factor,
             Expense.share_reference,
             Expense.share_other,
@@ -130,6 +127,30 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
         column_searchable_list = [Expense.description]
         column_sortable_list = [Expense.occurred_on, Expense.amount]
         column_default_sort = [(Expense.occurred_on, True), (Expense.id, True)]
+
+        async def scaffold_form(self, rules: Sequence[Any] | None = None) -> type[Form]:
+            """Add a box that is not a column: it sets the share factor."""
+            form = await super().scaffold_form(rules)
+            box = BooleanField("Personal", description="The person who paid bears all of it.")
+            return type("ExpenseForm", (form,), {"is_personal": box})
+
+        async def get_form_data_for_edit(self, obj: Any) -> dict[str, Any]:
+            """Tick the box of a personal expense."""
+            return await super().get_form_data_for_edit(obj) | {"is_personal": obj.is_personal}
+
+        async def on_model_change(
+            self,
+            data: dict[str, Any],
+            model: Any,
+            is_created: bool,
+            request: Request,
+            session: Session | AsyncSession | None = None,
+        ) -> None:
+            """Turn the box into a share factor. None takes the one of the category."""
+            if data.pop("is_personal"):
+                data["share_factor"] = PERSONAL_FACTOR[data["person"]]
+            elif is_created or model.is_personal:
+                data["share_factor"] = None
 
     class SettlementAdmin(TableAdmin, model=Settlement):
         column_list = form_columns = [

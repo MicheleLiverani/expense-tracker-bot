@@ -182,6 +182,12 @@ def test_changing_the_payer_keeps_a_shared_factor(session, add):
     assert shares(expense) == (D("0.6398"), D("12.80"), D("7.20"))
 
 
+def test_factor_is_rounded_to_what_the_column_holds(session, add):
+    expense = session.get(Expense, add(share_factor=D("0.99999")))
+    assert expense.is_personal
+    assert session.scalars(select(Expense).where(Expense.is_personal)).all() == [expense]
+
+
 def test_factor_edited_with_the_payer_is_kept(session, add):
     expense = session.get(Expense, add(share_factor=D(1)))
     expense.person = OTHER

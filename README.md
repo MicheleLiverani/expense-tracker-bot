@@ -71,10 +71,10 @@ Here you correct or delete expenses and manage categories. The shares are calcul
 new share factor applies to new expenses only. It is the part the reference person owes, from 0
 to 1: with 0.64, they owe 12.80 of a 20.00 expense.
 
-An expense is personal when the person who paid bears all of it: factor 1 if the reference person
-paid, 0 if the other did. It stays personal when you change its subcategory or who paid. A group
-expense that its payer fully bears looks the same: after such a change, empty its factor to calculate
-it again.
+An expense is personal when the person who paid bears all of it. Tick **Personal** and the factor is
+set for you, or untick it to use the one of the category. A group expense that its payer fully bears,
+such as their own taxes, shows as personal too: untick the box when you correct its subcategory or
+who paid.
 
 ## Change how it behaves
 

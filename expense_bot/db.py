@@ -40,6 +40,7 @@ CENT = Decimal("0.01")
 MONEY = Numeric(10, 2)
 MAX_AMOUNT = 10**8  # what a MONEY column can hold
 FACTOR = Numeric(5, 4)
+FACTOR_STEP = Decimal("0.0001")  # the smallest step a FACTOR column can hold
 FACTOR_RANGE = "share_factor BETWEEN 0 AND 1"
 # With these factors the payer bears the whole expense, which makes it personal.
 PERSONAL_FACTOR: dict[str, Decimal] = {REFERENCE: Decimal(1), OTHER: Decimal(0)}
@@ -202,6 +203,7 @@ def _set_share_factor(_: Mapper[Any], connection: Connection, expense: Expense) 
     fields = inspect(expense).attrs
     if expense.share_factor is not None:
         if fields.share_factor.history.has_changes():
+            expense.share_factor = expense.share_factor.quantize(FACTOR_STEP, ROUND_HALF_UP)
             return
         old_person = next(iter(fields.person.history.deleted or ()), expense.person)
         if expense.share_factor == PERSONAL_FACTOR[old_person]:
