@@ -27,6 +27,7 @@ from expense_bot.db import (
 from expense_bot.queries import run_query
 from expense_bot.report import build_report
 
+READ_TOOLS = frozenset({"get_balance", "query_expenses", "export_report"})
 WRITE_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
     SHARED: frozenset({"add_shared_expense", "add_settlement"}),
     PERSONAL: frozenset({"add_personal_expense"}),
@@ -72,8 +73,8 @@ class InvalidWrite(Exception):
 
 
 def is_allowed(tool_name: str, kind: Kind) -> bool:
-    """Tell whether a kind of chat can use a tool. Read tools work in every chat."""
-    return tool_name not in WRITE_TOOLS or tool_name in WRITE_TOOLS_BY_KIND[kind]
+    """Tell whether a kind of chat can use a tool. A tool that is not listed is refused."""
+    return tool_name in READ_TOOLS | WRITE_TOOLS_BY_KIND[kind]
 
 
 def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTool]:

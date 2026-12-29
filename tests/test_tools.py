@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from expense_bot.config import OTHER, REFERENCE
 from expense_bot.db import Expense, Settlement, Subcategory
 from expense_bot.tools import (
+    READ_TOOLS,
     WRITE_TOOLS,
     InvalidWrite,
     build_tools,
@@ -64,13 +65,17 @@ def rows(engine):
 
 
 def test_toolsets(tools):
-    read = {"get_balance", "query_expenses", "export_report"}
-    assert set(tools) - WRITE_TOOLS == read
+    assert set(tools) == READ_TOOLS | WRITE_TOOLS
     allowed = {ctx.kind: {n for n in tools if is_allowed(n, ctx.kind)} for ctx in (GROUP, ANNA)}
     assert allowed == {
-        "shared": read | {"add_shared_expense", "add_settlement"},
-        "personal": read | {"add_personal_expense"},
+        "shared": READ_TOOLS | {"add_shared_expense", "add_settlement"},
+        "personal": READ_TOOLS | {"add_personal_expense"},
     }
+
+
+@pytest.mark.parametrize("ctx", [GROUP, ANNA])
+def test_unlisted_tool_is_refused(ctx):
+    assert not is_allowed("no_such_tool", ctx.kind)
 
 
 def test_model_cannot_see_the_context(tools):
