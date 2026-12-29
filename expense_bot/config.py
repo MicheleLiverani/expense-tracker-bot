@@ -163,7 +163,7 @@ class AppSettings(_Group):
 
     @property
     def expenses_db(self) -> Path:
-        """File with expenses, paybacks, categories and people."""
+        """File with expenses, paybacks and categories."""
         return self.data_dir / "expenses.db"
 
     @property
