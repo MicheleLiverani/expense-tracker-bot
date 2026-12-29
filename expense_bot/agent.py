@@ -235,15 +235,10 @@ def _build_turn(messages: list[AnyMessage], cards: list[Card]) -> Turn:
     """Collect what the messages after the last human one produced."""
     last = messages[-1]
     is_answer = isinstance(last, AIMessage) and not last.tool_calls
-    reports: list[Path] = []
-    for message in reversed(messages):
-        if isinstance(message, HumanMessage):
-            break
-        # Files are deleted once sent, so they are never sent twice.
-        if (
-            isinstance(message, ToolMessage)
-            and message.artifact
-            and Path(message.artifact).exists()
-        ):
-            reports.insert(0, Path(message.artifact))
+    start = max(i for i, message in enumerate(messages) if isinstance(message, HumanMessage))
+    files = [
+        Path(m.artifact) for m in messages[start:] if isinstance(m, ToolMessage) and m.artifact
+    ]
+    # Files are deleted once sent, so they are never sent twice.
+    reports = [file for file in files if file.exists()]
     return Turn(reply=(last.text or None) if is_answer else None, cards=cards, reports=reports)

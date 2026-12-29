@@ -7,7 +7,7 @@ import os
 from collections.abc import Mapping
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, Literal, NoReturn, Self
+from typing import Literal, NoReturn, Self
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -21,8 +21,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-
-Secret = Annotated[SecretStr, Field(min_length=1)]
 
 # The database stores who paid as a role, so names and ids live only in the settings.
 Role = Literal["reference", "other"]
@@ -39,7 +37,7 @@ class _Group(BaseModel):
 class TelegramSettings(_Group):
     """The bot and the shared group."""
 
-    bot_token: Secret = Field(alias="TELEGRAM_BOT_TOKEN")
+    bot_token: SecretStr = Field(alias="TELEGRAM_BOT_TOKEN")
     group_id: int = Field(alias="TELEGRAM_GROUP_ID")
 
 
@@ -118,8 +116,8 @@ class AdminSettings(_Group):
     """Access to the admin page."""
 
     user: str = Field(alias="ADMIN_USER")
-    password: Secret = Field(alias="ADMIN_PASSWORD")
-    secret: Secret = Field(alias="ADMIN_SECRET")
+    password: SecretStr = Field(alias="ADMIN_PASSWORD")
+    secret: SecretStr = Field(alias="ADMIN_SECRET")
 
 
 class LocaleSettings(_Group):
@@ -127,23 +125,14 @@ class LocaleSettings(_Group):
 
     language: str = Field("Italiano", alias="LANGUAGE")
     currency: str = Field("EUR", alias="DEFAULT_CURRENCY", pattern="^[A-Z]{3}$")
-    timezone: str = Field("Europe/Rome", alias="TIMEZONE")
+    timezone: ZoneInfo = Field(ZoneInfo("Europe/Rome"), alias="TIMEZONE")
     decimal_separator: str = Field(",", alias="DECIMAL_SEPARATOR")
     thousands_separator: str = Field(".", alias="THOUSANDS_SEPARATOR")
     date_format: str = Field("%d/%m/%Y", alias="DATE_FORMAT")
 
-    @field_validator("timezone")
-    @classmethod
-    def _check_timezone(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except (KeyError, ValueError, OSError) as error:
-            raise ValueError("unknown timezone") from error
-        return value
-
     def get_local_day(self, moment: datetime) -> date:
         """Return the day of a moment in the configured timezone."""
-        return moment.astimezone(ZoneInfo(self.timezone)).date()
+        return moment.astimezone(self.timezone).date()
 
 
 class LimitSettings(_Group):

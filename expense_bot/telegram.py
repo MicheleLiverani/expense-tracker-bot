@@ -2,8 +2,9 @@
 
 import logging
 import shutil
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from datetime import UTC, date, datetime
+from itertools import batched
 from typing import Any
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -96,22 +97,17 @@ class Bot:
 
     async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Cancel open cards, then answer a new message."""
-        # Verify that the sender and the chat are allowed, and get the chat and its context.
         allowed = self._get_allowed_chat(update)
-        # Take the message out of the update.
         message = update.effective_message
         # Ignore strangers, other chats, and updates without text. They get no reply.
         if allowed is None or message is None or not message.text:
             return
-        # Separate where to reply (chat) from who is writing, where and on which day (ctx).
         chat, ctx = allowed
-        # Read the maximum message length from the settings.
         limit = self._settings.limits.max_message_chars
         # Refuse a message that is too long, before it cancels cards or reaches the model.
         if len(message.text) > limit:
             await chat.send_message(self._texts.too_long.format(max=limit))
             return
-        # Cancel the cards still open in this chat, and go through them one by one.
         for card in await self._conversation.cancel_open_cards(ctx):
             # Take the Telegram message that shows the card. After a restart there is none.
             if sent := self._card_messages.pop(card.id, None):
@@ -119,9 +115,7 @@ class Bot:
                 # edit, go on: the card is cancelled anyway.
                 with suppress(TelegramError):
                     await sent.edit_text(f"{sent.text}\n\n{self._texts.cancelled}")
-        # Let the agent handle the text. The turn holds its reply, new cards and files.
         turn = await self._conversation.answer_message(ctx, message.text)
-        # Send all of that to the chat.
         await self._send_turn(chat, ctx, turn)
 
     async def on_tap(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
@@ -190,10 +184,8 @@ class Bot:
         finally:
             for report in turn.reports:
                 shutil.rmtree(report.parent)
-        size = MessageLimit.MAX_TEXT_LENGTH
-        reply = turn.reply or ""
-        for start in range(0, len(reply), size):
-            await chat.send_message(reply[start : start + size])
+        for part in batched(turn.reply or "", MessageLimit.MAX_TEXT_LENGTH):
+            await chat.send_message("".join(part))
         for card in turn.cards:
             text = render_card(self._engine, self._settings, self._texts, ctx, card)
             buttons = [
@@ -216,12 +208,13 @@ def main() -> None:
     texts = load_texts(settings.app.config_dir)
     model = build_model(settings)
     engine = make_engine(settings)
-    conversation_saver = AsyncSqliteSaver.from_conn_string(str(settings.app.conversations_db))
+    resources = AsyncExitStack()
 
     async def start(application: Application) -> None:
-        conversation = Conversation(
-            engine, settings, texts, model, await conversation_saver.__aenter__()
+        saver = await resources.enter_async_context(
+            AsyncSqliteSaver.from_conn_string(str(settings.app.conversations_db))
         )
+        conversation = Conversation(engine, settings, texts, model, saver)
         await conversation.compact_storage()
         bot = Bot(engine, settings, texts, conversation)
         application.add_handler(MessageHandler(message_filter, bot.on_message))
@@ -230,7 +223,7 @@ def main() -> None:
         logger.info("Bot started")
 
     async def stop(_: Application) -> None:
-        await conversation_saver.__aexit__(None, None, None)
+        await resources.aclose()
 
     token = settings.telegram.bot_token.get_secret_value()
     application = Application.builder().token(token).post_init(start).post_shutdown(stop).build()

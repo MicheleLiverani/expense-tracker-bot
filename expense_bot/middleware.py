@@ -14,6 +14,7 @@ from langchain.agents.middleware import (
     ModelRequest,
     ModelResponse,
     ToolErrorMiddleware,
+    before_agent,
     before_model,
     dynamic_prompt,
     wrap_model_call,
@@ -106,19 +107,16 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         Validation comes before approval, so nobody sees a card with invalid values.
     """
 
-    @before_model
-    def trim(state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
-        messages = _add_missing_results(state["messages"])
+    # Once per message, not before every model call, so a long turn is never cut.
+    @before_agent
+    def trim(state: AgentState, runtime: Runtime) -> dict[str, Any]:
         kept = trim_messages(
-            messages,
+            _add_missing_results(state["messages"]),
             max_tokens=settings.model.history_messages,
             token_counter=len,
             strategy="last",
             start_on="human",
         )
-        kept = kept or messages
-        if kept == state["messages"]:
-            return None
         return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]}
 
     @dynamic_prompt
