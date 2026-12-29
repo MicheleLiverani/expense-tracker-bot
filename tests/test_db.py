@@ -47,6 +47,13 @@ def test_seed_once(engine, settings, session):
     assert find_by_name(session, Subcategory, "Spesa").category.name == "Spesa e Alimentari"
 
 
+def test_database_of_an_older_version_is_refused(engine, settings):
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE expenses ADD COLUMN kind VARCHAR(8)")
+    with pytest.raises(SystemExit, match="older version"):
+        init_db(engine, settings)
+
+
 def test_no_income_or_fallback_in_seed(session):
     names = set(session.scalars(select(Category.name))) | set(
         session.scalars(select(Subcategory.name))
@@ -154,6 +161,33 @@ def test_moving_subcategory_keeps_personal(session, add, person):
     expense.subcategory = find_by_name(session, Subcategory, "Ristoranti e Bar")
     session.commit()
     assert expense.is_personal
+
+
+@pytest.mark.parametrize(("old", "new"), [(REFERENCE, OTHER), (OTHER, REFERENCE)])
+@pytest.mark.parametrize("subcategory", ["Supermercato", "Ristoranti e Bar"])
+def test_changing_the_payer_keeps_personal(session, add, old, new, subcategory):
+    expense = session.get(Expense, add(person=old, share_factor=PERSONAL_FACTOR[old]))
+    session.commit()  # forgets the loaded values, so the old payer must be read again
+    expense.person = new
+    expense.subcategory = find_by_name(session, Subcategory, subcategory)
+    session.commit()
+    assert expense.is_personal
+    assert compute_balance(session) == 0
+
+
+def test_changing_the_payer_keeps_a_shared_factor(session, add):
+    expense = session.get(Expense, add())
+    expense.person = OTHER
+    session.commit()
+    assert shares(expense) == (D("0.6398"), D("12.80"), D("7.20"))
+
+
+def test_factor_edited_with_the_payer_is_kept(session, add):
+    expense = session.get(Expense, add(share_factor=D(1)))
+    expense.person = OTHER
+    expense.share_factor = D("0.5")
+    session.commit()
+    assert expense.share_factor == D("0.5")
 
 
 def test_factor_edited_with_the_subcategory_is_kept(session, add):

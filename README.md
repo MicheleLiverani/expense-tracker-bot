@@ -72,7 +72,9 @@ new share factor applies to new expenses only. It is the part the reference pers
 to 1: with 0.64, they owe 12.80 of a 20.00 expense.
 
 An expense is personal when the person who paid bears all of it: factor 1 if the reference person
-paid, 0 if the other did. If you change who paid a personal expense, change its factor too.
+paid, 0 if the other did. It stays personal when you change its subcategory or who paid. A group
+expense that its payer fully bears looks the same: after such a change, empty its factor to calculate
+it again.
 
 ## Change how it behaves
 

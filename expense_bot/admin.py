@@ -110,7 +110,9 @@ def create_app(settings: Settings, engine: Engine) -> Starlette:
             "share_factor": {
                 "validators": [Optional(), NumberRange(min=0, max=1)],
                 "description": "Leave it empty to use the one of the category. For a personal "
-                "expense, write 1 if the reference person paid and 0 if the other did.",
+                "expense, write 1 if the reference person paid and 0 if the other did. If a "
+                "group expense has 0 or 1 here, empty it after changing its subcategory or who "
+                "paid, to calculate it again.",
             },
         }
         # The column is mandatory, but an empty field is filled in when the expense is saved.

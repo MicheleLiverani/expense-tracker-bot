@@ -1,4 +1,5 @@
 import re
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
@@ -96,6 +97,12 @@ def test_edit_expense_recomputes(logged_in, engine, form, add):
 def test_personal_expense_keeps_its_factor(logged_in, engine, form):
     logged_in.post("/admin/expense/create", data=form | {"share_factor": "1"})
     assert expenses(engine) == [("20.00", "20.00", "")]
+
+
+def test_changing_the_payer_keeps_personal(logged_in, engine, form, add):
+    url = f"/admin/expense/edit/{add(share_factor=Decimal(1))}"
+    logged_in.post(url, data=form | {"person": OTHER, "share_factor": "1.0000"})
+    assert expenses(engine) == [("20.00", "0.00", "")]
 
 
 def test_edit_form_shows_the_exact_factor(logged_in, add):

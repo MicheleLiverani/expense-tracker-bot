@@ -42,7 +42,7 @@ MAX_AMOUNT = 10**8  # what a MONEY column can hold
 FACTOR = Numeric(5, 4)
 FACTOR_RANGE = "share_factor BETWEEN 0 AND 1"
 # With these factors the payer bears the whole expense, which makes it personal.
-PERSONAL_FACTOR = {REFERENCE: Decimal(1), OTHER: Decimal(0)}
+PERSONAL_FACTOR: dict[str, Decimal] = {REFERENCE: Decimal(1), OTHER: Decimal(0)}
 KNOWN_PERSON = f"person IN ('{REFERENCE}', '{OTHER}')"
 
 # The same half-up rounding as split_amount, in whole cents because SQLite rounds floats.
@@ -108,7 +108,7 @@ class Entry:
     id: Mapped[int] = mapped_column(primary_key=True, sort_order=-1)
     occurred_on: Mapped[date]
     amount: Mapped[Decimal] = mapped_column(MONEY)
-    person: Mapped[str] = mapped_column(String(9))
+    person: Mapped[str] = mapped_column(String(9), active_history=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -195,14 +195,19 @@ def split_amount(amount: Decimal, factor: Decimal) -> tuple[Decimal, Decimal]:
 def _set_share_factor(_: Mapper[Any], connection: Connection, expense: Expense) -> None:
     """Copy the factor of the category, so changing it later keeps old expenses as they are.
 
-    A factor given by hand stays, and so does the one of a personal expense that changes
-    subcategory.
+    A factor given by hand stays. A personal expense stays personal when its subcategory or the
+    person who paid changes.
     """
     expense.amount = to_money(expense.amount)
     fields = inspect(expense).attrs
-    moved = fields.subcategory_id.history.has_changes()
-    edited = fields.share_factor.history.has_changes()
-    if expense.share_factor is None or (moved and not edited and not expense.is_personal):
+    if expense.share_factor is not None:
+        if fields.share_factor.history.has_changes():
+            return
+        old_person = next(iter(fields.person.history.deleted or ()), expense.person)
+        if expense.share_factor == PERSONAL_FACTOR[old_person]:
+            expense.share_factor = PERSONAL_FACTOR[expense.person]
+            return
+    if expense.share_factor is None or fields.subcategory_id.history.has_changes():
         expense.share_factor = connection.execute(
             select(Category.share_factor)
             .join(Subcategory)
@@ -256,8 +261,18 @@ def init_db(engine: Engine, settings: Settings) -> None:
         The expenses database.
     settings : Settings
         Gives the folder that contains ``seed.yaml``.
+
+    Raises
+    ------
+    SystemExit
+        If the file was made by an older version, whose table cannot store new expenses.
     """
     Base.metadata.create_all(engine)
+    if "kind" in {column["name"] for column in inspect(engine).get_columns("expenses")}:
+        raise SystemExit(
+            f"{settings.app.expenses_db} was made by an older version, with a kind column in "
+            "expenses. Convert it, or delete it if it has no real data."
+        )
     with Session(engine) as session, session.begin():
         if session.scalar(select(func.count()).select_from(Category)):
             return

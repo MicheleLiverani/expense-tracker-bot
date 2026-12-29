@@ -39,6 +39,7 @@ Always answer in {language}, in one or two short sentences of plain text, withou
 - person is who paid: 'reference' is {reference_person}, 'other' is {other_person}. In answers,
   always use the names.
 - share_reference is the part of {reference_person}, share_other the part of {other_person}.
+  Personal expenses have them too, so leave those out when you add up parts of shared expenses.
 - An expense is personal when the person who paid bears all of it:
   (person = 'reference' AND share_factor = 1) OR (person = 'other' AND share_factor = 0).
   Every other expense is shared. Say which ones you counted when it matters.
