@@ -1,4 +1,4 @@
-"""Middleware around LangChain's own approval step."""
+"""Middleware of the agent: history, prompt, tools of the chat, limits and approval."""
 
 import asyncio
 import logging
@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 from expense_bot.config import Settings
 from expense_bot.db import Category
 from expense_bot.queries import describe_schema
-from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidWrite, check_write, is_allowed
+from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidCallError, check_write, is_allowed
 
 CANCELLED = "Cancelled by the user. Nothing was saved."
 INTERRUPTED = "Interrupted. Check with query_expenses whether it was saved."
@@ -69,7 +69,7 @@ async def offer_allowed_tools(
 
 def _explain_error(error: Exception, request: ToolCallRequest) -> str:
     """Tell the model what to correct, or only that the tool failed."""
-    if isinstance(error, InvalidWrite):
+    if isinstance(error, InvalidCallError):
         return str(error)
     logger.error("Tool %s failed", request.tool_call["name"], exc_info=error)
     return "The tool failed because of an internal error. Nothing was saved."
@@ -122,7 +122,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *kept]}
 
     @dynamic_prompt
-    async def prompt(request: ModelRequest[ChatContext]) -> str:
+    async def fill_prompt(request: ModelRequest[ChatContext]) -> str:
         return build_prompt(engine, settings, request.runtime.context)
 
     @wrap_model_call
@@ -142,7 +142,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         ctx = cast("ChatContext", request.runtime.context)
         # The model can still call a tool it was not offered.
         if tool is None or not is_allowed(call["name"], ctx.kind):
-            raise InvalidWrite("This tool does not exist in this chat.")
+            raise InvalidCallError("This tool does not exist in this chat.")
         # A cancelled write needs no check, and must be cancelled even if it is not valid now.
         if call["name"] not in WRITE_TOOLS or call["id"] in ctx.cancelled:
             return await handler(request)
@@ -152,7 +152,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
     return [
         stop_after_decision,
         trim,
-        prompt,
+        fill_prompt,
         offer_allowed_tools,
         ModelCallLimitMiddleware(run_limit=settings.model.max_calls, exit_behavior="error"),
         limit_time,

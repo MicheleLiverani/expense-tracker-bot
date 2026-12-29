@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from expense_bot.agent import Conversation, build_model
 from expense_bot.config import Settings
-from expense_bot.db import Expense, Subcategory, find_by_name
+from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
 from expense_bot.middleware import build_prompt
 from tests.fakes import ANNA, GROUP, ScriptedModel, calls, query, shared
 
@@ -40,6 +40,30 @@ def test_card_then_save(talk, amounts):
     talk(model, scenario)
     assert amounts() == [20]
     assert len(model.seen) == 1
+
+
+@pytest.mark.parametrize(
+    ("ctx", "call", "table"),
+    [
+        (GROUP, shared(), Expense),
+        (
+            GROUP,
+            ("add_settlement", {"payer": "Anna", "amount": 20, "occurred_on": "2026-12-26"}),
+            Settlement,
+        ),
+        (ANNA, ("add_personal_expense", PERSONAL_ARGS), Expense),
+    ],
+)
+def test_every_write_tool_saves_after_approval(talk, engine, ctx, call, table):
+    async def scenario(chat):
+        (card,) = (await chat.answer_message(ctx, "prova")).cards
+        assert card.tool == call[0]
+        outcome, _ = await chat.decide_card(ctx, card.id, approve=True)
+        assert outcome == "saved"
+
+    talk(ScriptedModel(calls(call)), scenario)
+    with Session(engine) as session:
+        assert [int(row.amount) for row in session.scalars(select(table))] == [20]
 
 
 def test_cancel_is_silent(talk, amounts):
