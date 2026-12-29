@@ -68,8 +68,8 @@ class ChatContext:
     cancelled: frozenset[str] = frozenset()
 
 
-class InvalidWrite(Exception):
-    """A write the model must correct. The message tells it how."""
+class InvalidCallError(Exception):
+    """A tool call the model must correct. The message tells it how."""
 
 
 def is_allowed(tool_name: str, kind: Kind) -> bool:
@@ -225,7 +225,7 @@ def check_write(
 
     Raises
     ------
-    InvalidWrite
+    InvalidCallError
         When the model must correct something.
     """
     schema: Any = tool.tool_call_schema
@@ -233,19 +233,19 @@ def check_write(
         clean = schema.model_validate(args).model_dump(mode="json", exclude_none=True)
     except ValidationError as error:
         problems = [f"{'.'.join(map(str, e['loc'][:1]))}: {e['msg']}" for e in error.errors()]
-        raise InvalidWrite("Invalid arguments. " + "; ".join(problems)) from error
+        raise InvalidCallError("Invalid arguments. " + "; ".join(problems)) from error
 
     if "description" in clean:
         clean["description"] = " ".join(clean["description"].split())
     if not to_money(clean["amount"]):
-        raise InvalidWrite("Invalid arguments. amount: too small")
+        raise InvalidCallError("Invalid arguments. amount: too small")
     names = settings.people.names
     if clean.get("payer", names[0]) not in names:
-        raise InvalidWrite(f"Unknown payer. Use one of: {', '.join(names)}")
+        raise InvalidCallError(f"Unknown payer. Use one of: {', '.join(names)}")
 
     if "subcategory" in clean:
         with Session(engine) as session:
             valid = session.scalars(select(Subcategory.name)).all()
         if clean["subcategory"] not in valid:
-            raise InvalidWrite(f"Unknown subcategory. Use one of: {'; '.join(valid)}")
+            raise InvalidCallError(f"Unknown subcategory. Use one of: {'; '.join(valid)}")
     return clean

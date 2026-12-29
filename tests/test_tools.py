@@ -11,7 +11,7 @@ from expense_bot.db import Expense, Settlement, Subcategory
 from expense_bot.tools import (
     READ_TOOLS,
     WRITE_TOOLS,
-    InvalidWrite,
+    InvalidCallError,
     build_tools,
     check_write,
     is_allowed,
@@ -138,14 +138,14 @@ def test_check_cleans_arguments(check):
 
 
 def test_check_lists_valid_subcategories(check, rows):
-    with pytest.raises(InvalidWrite) as error:
+    with pytest.raises(InvalidCallError) as error:
         check(GROUP, "add_shared_expense", **SHARED | {"subcategory": "Pizza"})
     assert all(sub.name in str(error.value) for sub in rows(Subcategory))
 
 
 def test_check_lists_people(check):
     for name in ("add_shared_expense", "add_settlement"):
-        with pytest.raises(InvalidWrite, match="Anna.*Bruno"):
+        with pytest.raises(InvalidCallError, match="Anna.*Bruno"):
             check(GROUP, name, **SHARED | {"payer": "Carla"})
 
 
@@ -163,12 +163,12 @@ def test_check_lists_people(check):
     ],
 )
 def test_check_names_the_bad_field(check, bad, message):
-    with pytest.raises(InvalidWrite, match=message):
+    with pytest.raises(InvalidCallError, match=message):
         check(GROUP, "add_shared_expense", **SHARED | bad)
 
 
 def test_check_requires_date(check):
-    with pytest.raises(InvalidWrite, match="occurred_on"):
+    with pytest.raises(InvalidCallError, match="occurred_on"):
         check(ANNA, "add_personal_expense", amount=5, subcategory="Hobby")
 
 
