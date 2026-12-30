@@ -8,7 +8,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AnyMessage, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
@@ -113,7 +113,7 @@ async def run_agent(
             step,
             build_thread(ctx.chat_id),
             context=replace(ctx, deadline=deadline),
-            # After a decision every step is stored at once, so a restart cannot save twice.
+            # After a decision every step is stored at once, so a restart does not save twice.
             durability="sync" if isinstance(step, Command) else "exit",
             version="v2",
         )
@@ -123,7 +123,10 @@ async def run_agent(
 
 def find_outcome(messages: list[AnyMessage], tool_call_id: str) -> Outcome | None:
     """Read the result of a card, if it has one."""
-    for message in messages:
+    # From the newest, because some models use the same ids again in later answers.
+    for message in reversed(messages):
+        if isinstance(message, AIMessage) and tool_call_id in {c["id"] for c in message.tool_calls}:
+            return None
         if isinstance(message, ToolMessage) and message.tool_call_id == tool_call_id:
             if message.status == "success":
                 return "saved"

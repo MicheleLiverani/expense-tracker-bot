@@ -329,6 +329,7 @@ class Bot:
         messages = output.value["messages"]
         last = messages[-1]
         is_answer = isinstance(last, AIMessage) and not last.tool_calls
+        text = last.text.strip() if is_answer else ""
         start = max(i for i, message in enumerate(messages) if isinstance(message, HumanMessage))
         files = [
             Path(m.artifact) for m in messages[start:] if isinstance(m, ToolMessage) and m.artifact
@@ -336,7 +337,7 @@ class Bot:
         # Files are deleted once sent, so they are never sent twice.
         reports = [file for file in files if file.exists()]
         # The model can say nothing, or make a call too broken to run. Do not stay silent.
-        if is_answer and not (last.text or files):
+        if is_answer and not (text or files):
             raise ModelFailure("empty", "no text and no valid call")
         try:
             for report in reports:
@@ -345,7 +346,7 @@ class Bot:
         finally:
             for report in reports:
                 shutil.rmtree(report.parent)
-        for part in batched(last.text if is_answer else "", MessageLimit.MAX_TEXT_LENGTH):
+        for part in batched(text, MessageLimit.MAX_TEXT_LENGTH):
             await chat.send_message("".join(part))
         # LangGraph gives them in no fixed order. Follow the one of the proposals.
         calls = [call["id"] for m in messages if isinstance(m, AIMessage) for call in m.tool_calls]
@@ -412,13 +413,9 @@ def _add_mark(query: CallbackQuery, mark: str) -> str:
 
 async def _send_later(chat: Chat, text: str) -> None:
     """Send a text again after each delay, until it arrives."""
-    reason = ""
     for delay in RESEND_DELAYS:
         await asyncio.sleep(delay)
-        try:
+        with suppress(TelegramError):
             await chat.send_message(text)
-        except TelegramError as error:
-            reason = f"{type(error).__name__}: {error}"
-        else:
             return
-    logger.warning("A message was not delivered: %s", reason)
+    logger.warning("Telegram not reachable: a message was not delivered")

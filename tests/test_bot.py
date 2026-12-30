@@ -487,6 +487,23 @@ def test_model_knows_that_the_answer_after_a_save_was_lost(play, texts):
     assert asked.content == "Anna: quindi?"
 
 
+def test_a_save_does_not_hide_that_another_card_never_arrived(play, texts):
+    group = FakeChat(GROUP)
+    group.failures = [None, TimedOut()]
+    model = ScriptedModel(calls(shared(), shared(30)), "Riproviamo.")
+
+    async def scenario(bot):
+        update = written(group, ANNA, "Eurospin 20 e 30")
+        with pytest.raises(TimedOut) as caught:
+            await bot.on_message(update, CONTEXT)
+        await bot.on_error(update, SimpleNamespace(error=caught.value, **vars(CONTEXT)))
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+        await bot.on_message(written(group, ANNA, "e l'altra?"), CONTEXT)
+
+    play(model, scenario)
+    assert model.seen[1][-2].content == texts.error
+
+
 def test_model_knows_that_a_card_never_arrived(play, texts):
     """Without the text, it would see only a proposal that the person cancelled."""
     chat = FakeChat(ANNA)

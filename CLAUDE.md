@@ -32,7 +32,7 @@ Compose runs three processes from one image: `expense_bot.db` (creates tables, s
 | `agent/` | The model, its middleware, its tools and its SQL |
 | `chat/` | What people see and do in Telegram: updates, messages and cards |
 | `reports/` | What our code computes without the model: Excel files |
-| `config.py`, `db.py`, `formatting.py` | Settings, tables, and how names and amounts are written |
+| `config.py`, `db.py` | Settings and tables |
 
 **Path of a message.** `chat/bot.py` checks the sender and chat, and builds a `ChatContext` (chat,
 kind, sender, day). `run_agent` in `agent/agent.py` runs the LangChain agent and returns LangGraph's
@@ -43,8 +43,9 @@ an expense is shared (group) or personal (private chat), and personal expenses b
 **Cards are LangGraph interrupts.** An open card has no table of its own: it is a pending
 `HumanInTheLoopMiddleware` interrupt in the checkpointer (`conversations.db`, one thread per chat),
 so it survives a restart. Tapping a button resumes the graph. A new message first cancels the open
-cards of its chat. Decisions run with `durability="sync"` so a restart cannot save twice. The model
-runs again only when every card of its last answer is decided.
+cards of its chat. Decisions run with `durability="sync"` so a restart does not save twice. One rare gap
+is left: if an expense is saved but storing the result fails, only memory knows it, until a restart. The
+model runs again only when every card of its last answer is decided.
 
 **Middleware order matters** (`build_middleware`). `validate` comes before the approval middleware, so
 nobody sees a card with invalid values, and the card shows exactly the arguments that will be saved.

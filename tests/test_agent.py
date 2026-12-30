@@ -102,6 +102,33 @@ def test_cancel_is_silent(talk, amounts):
     assert any("Cancelled by the user" in str(m.content) for m in model.seen[1])
 
 
+def test_outcome_when_the_model_repeats_an_id(talk, texts, lose_results, engine):
+    """Some models start again from the same id at each answer."""
+
+    def propose(amount):
+        answer = calls(shared(amount))
+        answer.tool_calls[0]["id"] = "call_0"
+        return answer
+
+    async def scenario(phone):
+        await phone.write(GROUP, "Eurospin 20")
+        (card,) = await phone.write(GROUP, "no, 25")
+        await phone.tap(GROUP, card)
+        assert card.text.endswith(texts.saved)
+        (card,) = await phone.write(GROUP, "Coop 30")
+        with lose_results(phone.bot):
+            await phone.tap(GROUP, card)
+        assert card.text.endswith(texts.unknown_outcome)
+        (card,) = await phone.write(GROUP, "Lidl 40")
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE expenses")
+        await phone.tap(GROUP, card)
+        assert card.text.endswith(texts.not_saved)
+
+    script = [propose(amount) for amount in (20, 25, 30, 40)]
+    talk(ScriptedModel(*script, "Non salvata."), scenario)
+
+
 def test_new_message_cancels_every_card(talk, amounts):
     model = ScriptedModel(calls(shared(1), shared(2), shared(3, subcategory="Pizza")), "ciao")
 
@@ -513,7 +540,9 @@ def test_a_failure_is_told_once_and_only_in_its_chat(talk, texts):
 BROKEN = {"name": "add_shared_expense", "args": '{"amount": 2', "id": "x", "error": None}
 
 
-@pytest.mark.parametrize("answer", [AIMessage(""), AIMessage("", invalid_tool_calls=[BROKEN])])
+@pytest.mark.parametrize(
+    "answer", [AIMessage(""), AIMessage(" \n"), AIMessage("", invalid_tool_calls=[BROKEN])]
+)
 def test_an_empty_answer_is_never_silent(talk, texts, answer):
     model = ScriptedModel(answer, "eccomi")
 
