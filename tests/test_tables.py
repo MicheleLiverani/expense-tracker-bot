@@ -156,6 +156,7 @@ MONDAY = date(2026, 12, 28)
 
 
 def test_week_of_the_shared_expenses(build, add):
+    add("15.00", "Affitto", occurred_on=date(2026, 12, 14), **HALF)
     add("10.00", occurred_on=date(2026, 12, 20), **HALF)
     add("20.00", occurred_on=date(2026, 12, 21), **HALF)
     add("30.50", "Hobby", person=OTHER, occurred_on=date(2026, 12, 27), **HALF)
@@ -163,16 +164,18 @@ def test_week_of_the_shared_expenses(build, add):
     add("7.00", occurred_on=date(2026, 12, 22), **OF_ANNA)
     text, html = build(build_weekly_table, None, MONDAY)
     assert "<h3>Spese condivise, 21/12/2026 - 27/12/2026</h3>" in html
-    assert read_rows(html)[1:] == [
-        ["🎉 Tempo Libero e Svago", "30,50", "15,25", "15,25"],
-        ["🛒 Spesa e Alimentari", "20,00", "10,00", "10,00"],
-        ["Totale", "50,50", "25,25", "25,25"],
+    assert read_rows(html) == [
+        ["Categoria", "Totale", "Differenza"],
+        ["🎉 Tempo Libero e Svago", "30,50", "+30,50"],
+        ["🛒 Spesa e Alimentari", "20,00", "+10,00"],
+        ["🏠 Spese di Casa (Fisse)", "0,00", "-15,00"],
+        ["Totale", "50,50", "+25,50"],
     ]
-    assert "<p>+40,50 EUR rispetto alla settimana prima</p>" in html
+    assert "<p>+25,50 EUR rispetto alla settimana prima</p>" in html
     assert text == (
         "Spese condivise, 21/12/2026 - 27/12/2026\n"
         "Totale: 50,50 EUR\n"
-        "+40,50 EUR rispetto alla settimana prima"
+        "+25,50 EUR rispetto alla settimana prima"
     )
 
 
