@@ -218,7 +218,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
 
     @tool
     def get_balance() -> str:
-        """Tell who owes whom. Only shared expenses count."""
+        """Tell who owes whom now, from all the shared expenses and paybacks."""
         with Session(engine) as session:
             balance = compute_balance(session)
         return describe_balance(settings, balance)
@@ -227,7 +227,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
     def query_expenses(
         sql: Annotated[str, Field(description="One SQLite SELECT statement")],
     ) -> str:
-        """Read the expenses database, to answer questions."""
+        """Read the expenses database, to answer questions that no other tool answers."""
         return run_query(settings, sql)
 
     @tool(response_format="content_and_artifact")

@@ -569,7 +569,7 @@ def test_prompt_filled(engine, settings, ctx):
 @pytest.mark.parametrize("ctx", [GROUP, ANNA])
 def test_prompt_names_only_tools_of_the_chat(engine, settings, ctx):
     prompt = build_prompt(engine, settings, ctx)
-    named = set(re.findall(r"\b(?:add|export|get|query)_\w+", prompt))
+    named = set(re.findall(r"\b(?:add|export|get|query|show)_\w+", prompt))
     assert f"export_{ctx.kind}_report" in named
     assert [name for name in named if not is_allowed(name, ctx.kind)] == []
 

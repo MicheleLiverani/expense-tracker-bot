@@ -7,10 +7,10 @@ expense. Nothing is saved until one of you taps **Salva**.
 - **Private chat:** your personal expenses. They never count in the balance or in the Excel file of
   the group. The Excel file you get here has everything you bear in a period: your personal
   expenses and your share of the shared ones, whoever paid.
+- Both of you can ask about everything, including each other's personal expenses.
 - Private chats answer some questions with a widget, a small panel you can tap: spending by category,
   spending month by month, a list of expenses, and who owes whom. Telegram does not allow widgets
   in groups yet, so there the bot answers with a sentence. An old Telegram app shows only the text.
-- Both of you can ask about everything, including each other's personal expenses.
 - To correct a proposal, write the correction. A saved expense can only be
   changed on the admin page.
 
