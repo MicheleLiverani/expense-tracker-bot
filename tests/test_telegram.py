@@ -753,7 +753,7 @@ def test_weekly_summary_arrives_later_when_telegram_is_unreachable(play, no_wait
 
 @pytest.fixture
 def real_env(env, monkeypatch):
-    for name, value in (env | {"OPENROUTER_API_KEY": "key"}).items():
+    for name, value in (env | {"MODEL_API_KEY": "key"}).items():
         monkeypatch.setenv(name, value)
 
 

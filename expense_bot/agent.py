@@ -25,14 +25,18 @@ Outcome = Literal["saved", "cancelled", "failed"]
 
 def build_model(settings: Settings) -> BaseChatModel:
     """Create the chat model named in the settings."""
-    # OpenRouter's client counts in milliseconds and gives up after 5 seconds by default.
+    model = settings.model
+    # The package of OpenRouter counts in milliseconds, the others in seconds.
+    unit = 1000 if model.name.startswith("openrouter:") else 1
     options: dict[str, Any] = {
-        "timeout": settings.model.timeout_seconds * 1000,
-        "temperature": settings.model.temperature,
+        "timeout": model.timeout_seconds * unit,
+        "temperature": model.temperature,
     }
-    if settings.model.base_url:
-        options["base_url"] = settings.model.base_url
-    return init_chat_model(settings.model.name, **options)
+    if model.api_key:
+        options["api_key"] = model.api_key
+    if model.base_url:
+        options["base_url"] = model.base_url
+    return init_chat_model(model.name, **options)
 
 
 def build_agent(
