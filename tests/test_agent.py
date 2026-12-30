@@ -282,13 +282,14 @@ def test_saved_card_is_closed_before_the_model_answers(talk, amounts, engine, se
     assert amounts() == [20]
 
 
-def test_saved_even_if_the_model_fails_afterwards(talk, amounts, texts):
+def test_saved_even_if_the_model_fails_afterwards(talk, amounts):
     model = ScriptedModel(calls(shared(), query()), ConnectionError("down"))
 
     async def scenario(chat):
         (card,) = (await chat.answer_message(GROUP, "20, e quanto dobbiamo?")).cards
         outcome, turn = await chat.decide_card(GROUP, card.id, approve=True)
-        assert (outcome, turn.reply, turn.cards) == ("saved", texts.error, [])
+        assert (outcome, turn.reply, turn.cards) == ("saved", None, [])
+        assert isinstance(turn.failure, ConnectionError)
 
     talk(model, scenario)
     assert amounts() == [20]

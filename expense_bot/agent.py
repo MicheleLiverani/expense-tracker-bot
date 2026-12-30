@@ -1,6 +1,5 @@
 """The agent, and the conversation that Telegram talks to."""
 
-import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -17,8 +16,6 @@ from expense_bot.config import Settings, Texts
 from expense_bot.db import SHARED
 from expense_bot.middleware import CANCELLED, build_middleware, is_cancelled
 from expense_bot.tools import ChatContext, build_tools
-
-logger = logging.getLogger(__name__)
 
 Outcome = Literal["saved", "cancelled", "failed"]
 
@@ -47,11 +44,24 @@ class Card:
 
 @dataclass(frozen=True)
 class Turn:
-    """What to show after a message or a decision."""
+    """What to show after a message or a decision.
+
+    Parameters
+    ----------
+    reply : str or None
+        The answer of the model.
+    cards : list[Card]
+        New writes to decide.
+    reports : list[Path]
+        Files to send, and then delete.
+    failure : Exception or None
+        Why the rest is missing, when the model failed after a decision.
+    """
 
     reply: str | None
     cards: list[Card]
     reports: list[Path]
+    failure: Exception | None = None
 
 
 def build_model(settings: Settings) -> BaseChatModel:
@@ -174,14 +184,13 @@ class Conversation:
             return None
         try:
             messages = await self._resume(ctx, [card], approve)
-        except Exception:
+        except Exception as error:
             # The card may be decided even if the model failed afterwards.
             state = await self._get_state(ctx.chat_id)
             outcome = _find_outcome(state.values["messages"], card.call_id)
             if outcome is None:
                 raise
-            logger.exception("The model failed after a decision")
-            return outcome, Turn(reply=self._error, cards=[], reports=[])
+            return outcome, Turn(reply=None, cards=[], reports=[], failure=error)
         new = [c for c in await self.get_open_cards(ctx) if c.id not in open_before]
         return _find_outcome(messages, card.call_id) or "failed", _build_turn(messages, new)
 
