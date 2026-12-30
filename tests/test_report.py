@@ -234,7 +234,10 @@ def test_colors_come_from_the_settings(env, engine, texts, add):
     shared = build_shared_report(engine, settings, texts, *period)
     personal = build_personal_report(engine, settings, texts, "Anna", *period)
     assert shared and personal
-    for path, cells in ((shared, ("E1", "F1", "A3", "A4")), (personal, ("A2", "A3"))):
+    for path, cells in (
+        (shared, ("E1", "F1", "G1", "H1", "I1", "J1", "A3", "A4")),
+        (personal, ("A2", "A3")),
+    ):
         sheet = openpyxl.load_workbook(path)["EUR"]
         found = [sheet[cell].fill.fgColor.rgb for cell in cells]
         assert found == ["00C6EFCE", "00ffeb9c"] * (len(cells) // 2)

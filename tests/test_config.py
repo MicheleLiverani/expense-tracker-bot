@@ -109,8 +109,6 @@ def test_blank_secret_is_refused(env, name, blank):
         {"MODEL_TEMPERATURE": "-1"},
         {"OTHER_PERSON_ID": "1"},
         {"OTHER_PERSON_NAME": "Anna"},
-        {"OTHER_PERSON_COLOR": "pink"},
-        {"OTHER_PERSON_COLOR": "#FFF"},
         {"OTHER_PERSON_COLOR": "#add8e6"},  # the one of the reference person
     ],
 )
@@ -131,6 +129,12 @@ def test_model_without_provider_is_explained(env):
         Settings.from_env(env | {"MODEL": "openrouter/free"})
     model = "openrouter:openrouter/free"
     assert Settings.from_env(env | {"MODEL": model}).model.name == model
+
+
+@pytest.mark.parametrize("color", ["pink", "#FFF", "#C6EFCEFF", "##C6EFCE", "C6EFCE\n"])
+def test_wrong_color_is_explained(env, color):
+    with pytest.raises(SystemExit, match="OTHER_PERSON_COLOR: .*six hexadecimal digits"):
+        Settings.from_env(env | {"OTHER_PERSON_COLOR": color})
 
 
 def test_error_does_not_show_values(env):

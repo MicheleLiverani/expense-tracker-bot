@@ -4,16 +4,16 @@ This is the only module that holds default values.
 """
 
 import os
+import re
 from collections.abc import Mapping
 from datetime import date, datetime
 from pathlib import Path
-from typing import Annotated, Literal, NoReturn, Self
+from typing import Literal, NoReturn, Self
 from zoneinfo import ZoneInfo
 
 import yaml
 from pydantic import (
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     Field,
     PositiveInt,
@@ -42,21 +42,13 @@ class TelegramSettings(_Group):
     group_id: int = Field(alias="TELEGRAM_GROUP_ID")
 
 
-def _drop_hash(value: str) -> str:
-    return value.removeprefix("#")
-
-
-# Six hexadecimal digits, such as ADD8E6 or #ADD8E6.
-Color = Annotated[str, BeforeValidator(_drop_hash), Field(pattern="^[0-9A-Fa-f]{6}$")]
-
-
 class PersonSettings(_Group):
     """One of the two people who share expenses."""
 
     id: int
     name: str
     emoji: str
-    color: Color
+    color: str
 
 
 class PeopleSettings(_Group):
@@ -65,11 +57,19 @@ class PeopleSettings(_Group):
     reference_id: int = Field(alias="REFERENCE_PERSON_ID")
     reference_name: str = Field(alias="REFERENCE_PERSON_NAME")
     reference_emoji: str = Field("👤", alias="REFERENCE_PERSON_EMOJI")
-    reference_color: Color = Field("ADD8E6", alias="REFERENCE_PERSON_COLOR")
+    reference_color: str = Field("ADD8E6", alias="REFERENCE_PERSON_COLOR")
     other_id: int = Field(alias="OTHER_PERSON_ID")
     other_name: str = Field(alias="OTHER_PERSON_NAME")
     other_emoji: str = Field("👤", alias="OTHER_PERSON_EMOJI")
-    other_color: Color = Field("FFC0CB", alias="OTHER_PERSON_COLOR")
+    other_color: str = Field("FFC0CB", alias="OTHER_PERSON_COLOR")
+
+    @field_validator("reference_color", "other_color")
+    @classmethod
+    def _read_color(cls, value: str) -> str:
+        color = value.removeprefix("#")
+        if not re.fullmatch("[0-9A-Fa-f]{6}", color):
+            raise ValueError("write six hexadecimal digits, such as #ADD8E6")
+        return color
 
     @model_validator(mode="after")
     def _check_people_differ(self) -> Self:
