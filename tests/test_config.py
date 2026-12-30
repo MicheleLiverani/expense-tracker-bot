@@ -59,6 +59,7 @@ def test_required_values_and_paths(env, tmp_path):
     assert s.people.names == ("Anna", "Bruno")
     assert [s.people.get_role(name) for name in s.people.names] == ["reference", "other"]
     assert s.people.reference.emoji == s.people.other.emoji == "👤"
+    assert [person.color for person in s.people.both] == ["ADD8E6", "FFC0CB"]
     assert s.app.expenses_db == tmp_path / "expenses.db"
     assert s.app.conversations_db == tmp_path / "conversations.db"
 
@@ -108,6 +109,9 @@ def test_blank_secret_is_refused(env, name, blank):
         {"MODEL_TEMPERATURE": "-1"},
         {"OTHER_PERSON_ID": "1"},
         {"OTHER_PERSON_NAME": "Anna"},
+        {"OTHER_PERSON_COLOR": "pink"},
+        {"OTHER_PERSON_COLOR": "#FFF"},
+        {"OTHER_PERSON_COLOR": "#add8e6"},  # the one of the reference person
     ],
 )
 def test_invalid_values_rejected(env, change):

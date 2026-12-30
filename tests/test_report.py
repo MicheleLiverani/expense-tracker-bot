@@ -5,7 +5,7 @@ import openpyxl
 import pytest
 from sqlalchemy.orm import Session
 
-from expense_bot.config import OTHER, REFERENCE
+from expense_bot.config import OTHER, REFERENCE, Settings
 from expense_bot.db import Expense, Settlement, Subcategory, compute_balance, find_by_name
 from expense_bot.report import _list_personal_cells, build_personal_report, build_shared_report
 
@@ -223,6 +223,21 @@ def test_colour_tells_who_paid(report, add, pay_back):
     assert colours[2:] == [anna, bruno, bruno]
     assert [sheet[cell].font.bold for cell in ("A1", "B2", "B3", "B5")] == [True, True, False, True]
     assert {sheet[cell].font.name for cell in ("A1", "B2", "B3", "B5")} == {"Calibri"}
+
+
+def test_colors_come_from_the_settings(env, engine, texts, add):
+    colors = {"REFERENCE_PERSON_COLOR": "#C6EFCE", "OTHER_PERSON_COLOR": "ffeb9c"}
+    settings = Settings.from_env(env | colors)
+    add(occurred_on=date(2026, 12, 1))
+    add(person=OTHER, occurred_on=date(2026, 12, 2))
+    period = date(2026, 12, 1), date(2026, 12, 31)
+    shared = build_shared_report(engine, settings, texts, *period)
+    personal = build_personal_report(engine, settings, texts, "Anna", *period)
+    assert shared and personal
+    for path, cells in ((shared, ("E1", "F1", "A3", "A4")), (personal, ("A2", "A3"))):
+        sheet = openpyxl.load_workbook(path)["EUR"]
+        found = [sheet[cell].fill.fgColor.rgb for cell in cells]
+        assert found == ["00C6EFCE", "00ffeb9c"] * (len(cells) // 2)
 
 
 def test_cells_are_readable(report, add):

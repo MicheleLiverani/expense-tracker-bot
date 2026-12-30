@@ -83,7 +83,7 @@ who paid.
 | What | Where |
 |---|---|
 | Limits, language, currency, model | env file, see `.env.example` |
-| Names, Telegram ids, emojis | env file. Past expenses follow, so never swap the two people |
+| Names, Telegram ids, emojis, colors in the Excel files | env file. Past expenses follow, so never swap the two people |
 | Instructions and examples for the model | `config/prompt.md`, `config/chat_*.md` |
 | Card and button texts | `config/texts.yaml` |
 | Starter categories | `config/seed.yaml`, before the first start. Later, the admin page |
