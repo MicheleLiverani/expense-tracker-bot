@@ -3,8 +3,10 @@
 A Telegram bot for two people who share expenses. Write "Eurospin 20" and it proposes the
 expense. Nothing is saved until one of you taps **Salva**.
 
-- **Group chat:** shared expenses, paybacks and the balance.
-- **Private chat:** your personal expenses. They never count in the balance or the Excel file.
+- **Group chat:** shared expenses, paybacks and the balance, also as an Excel file.
+- **Private chat:** your personal expenses. They never count in the balance or in the Excel file of
+  the group. The Excel file you get here has everything you bear in a period: your personal
+  expenses and your share of the shared ones, whoever paid.
 - Both of you can ask about everything, including each other's personal expenses.
 - To correct a proposal, write the correction. A saved expense can only be
   changed on the admin page.

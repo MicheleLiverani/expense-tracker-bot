@@ -1,4 +1,4 @@
-# Texts shown in Telegram and in the Excel report.
+# Texts shown in Telegram and in the Excel reports.
 # Keep the {placeholders}. Restart the bot after a change.
 shared: "👥 CONDIVISA"
 personal: "🔒 PERSONALE"
@@ -13,8 +13,9 @@ not_saved: "⚠️ Non salvata"
 already_decided: "Già gestita"
 error: "Qualcosa è andato storto. Riprova tra poco."
 too_long: "Messaggio troppo lungo (massimo {max} caratteri)."
-report_name: "spese_{since}_{until}.xlsx"
-report_headers:
+# The report of the group.
+shared_report_name: "spese_condivise_{since}_{until}.xlsx"
+shared_report_headers:
   - Data
   - Descrizione
   - Totale
@@ -28,14 +29,30 @@ report_headers:
   - Categoria
   - Sottocategoria
 report_settlement: "Rimborso"
-report_expenses_total: "Totale spese"
+report_expenses_total: "Totale spese"  # in both reports
 report_settlements_total: "Totale rimborsi"
 report_opening: "Saldo iniziale"
 report_closing: "Saldo finale"
 report_debt: "{debtor} deve a {creditor}"
 report_even: "in pari"
 # One row each, at the end of the report.
-report_notes:
+shared_report_notes:
   - "Differenza = Pagato - Quota. Se è positiva la persona deve ricevere, se è negativa deve dare."
   - "Nei rimborsi la Differenza è positiva per chi paga e negativa per chi riceve."
   - "Non incluse: le spese interamente a carico di chi le ha pagate."
+# The report of one person, in their private chat.
+personal_report_name: "mie_spese_{since}_{until}.xlsx"
+personal_report_headers:
+  - Data
+  - Descrizione
+  - Tipo
+  - Totale
+  - "% {person}"
+  - "Quota {person}"
+  - Pagato da
+  - Categoria
+  - Sottocategoria
+report_personal_total: "Totale spese personali"
+report_shared_total: "Totale quote condivise"
+personal_report_notes:
+  - "Incluse: le spese personali di {person} e la sua quota di quelle condivise, chiunque abbia pagato."

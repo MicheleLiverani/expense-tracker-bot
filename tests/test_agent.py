@@ -1,4 +1,5 @@
 import asyncio
+import re
 import sqlite3
 from contextlib import closing
 
@@ -12,6 +13,7 @@ from expense_bot.agent import Conversation, build_model
 from expense_bot.config import Settings
 from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
 from expense_bot.middleware import build_prompt
+from expense_bot.tools import is_allowed
 from tests.fakes import ANNA, GROUP, ScriptedModel, calls, query, shared
 
 PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
@@ -196,20 +198,20 @@ def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
 
 
 @pytest.mark.parametrize(
-    ("ctx", "writes"),
+    ("ctx", "tools"),
     [
-        (GROUP, {"add_shared_expense", "add_settlement"}),
-        (ANNA, {"add_personal_expense"}),
+        (GROUP, {"export_shared_report", "add_shared_expense", "add_settlement"}),
+        (ANNA, {"export_personal_report", "add_personal_expense"}),
     ],
 )
-def test_model_is_offered_the_tools_of_the_chat(talk, ctx, writes):
+def test_model_is_offered_the_tools_of_the_chat(talk, ctx, tools):
     model = ScriptedModel("ciao")
 
     async def scenario(chat):
         await chat.answer_message(ctx, "ciao")
 
     talk(model, scenario)
-    assert model.offered == [{"get_balance", "query_expenses", "export_report"} | writes]
+    assert model.offered == [{"get_balance", "query_expenses"} | tools]
 
 
 @pytest.mark.parametrize(
@@ -398,7 +400,7 @@ def test_a_file_without_a_reply_is_not_an_error(talk, add):
         turn = await chat.answer_message(GROUP, "excel di dicembre")
         assert (turn.reply, len(turn.reports)) == (None, 1)
 
-    talk(ScriptedModel(calls(("export_report", period)), ""), scenario)
+    talk(ScriptedModel(calls(("export_shared_report", period)), ""), scenario)
 
 
 def test_call_limit(talk, env):
@@ -426,10 +428,25 @@ def test_threads_are_separate_and_group_names_sender(talk):
     assert [m.content for m in model.seen[1][1:]] == ["Anna: ciao"]
 
 
+@pytest.mark.parametrize(
+    ("ctx", "name"), [(GROUP, "export_personal_report"), (ANNA, "export_shared_report")]
+)
+def test_report_of_another_chat_is_refused(talk, add, ctx, name):
+    add()
+    model = ScriptedModel(calls((name, {})), "Chiedilo nell'altra chat.")
+
+    async def scenario(chat):
+        turn = await chat.answer_message(ctx, "excel")
+        assert (turn.reply, turn.reports) == ("Chiedilo nell'altra chat.", [])
+
+    talk(model, scenario)
+    assert "does not exist in this chat" in model.seen[-1][-1].content
+
+
 def test_report_is_returned_once(talk, add):
     add()
     period = {"since": "2026-12-01", "until": "2026-12-31"}
-    model = ScriptedModel(calls(("export_report", period)), "Ecco il file.", "prego")
+    model = ScriptedModel(calls(("export_shared_report", period)), "Ecco il file.", "prego")
 
     async def scenario(chat):
         turn = await chat.answer_message(GROUP, "excel di dicembre")
@@ -474,6 +491,14 @@ def test_prompt_filled(engine, settings, ctx):
     other = "add_personal_expense" if ctx is GROUP else "add_shared_expense"
     assert other not in prompt
     assert "share_reference is the part of Anna" in prompt
+
+
+@pytest.mark.parametrize("ctx", [GROUP, ANNA])
+def test_prompt_names_only_tools_of_the_chat(engine, settings, ctx):
+    prompt = build_prompt(engine, settings, ctx)
+    named = set(re.findall(r"\b(?:add|export|get|query)_\w+", prompt))
+    assert f"export_{ctx.kind}_report" in named
+    assert [name for name in named if not is_allowed(name, ctx.kind)] == []
 
 
 def test_prompt_uses_current_categories(talk, engine):

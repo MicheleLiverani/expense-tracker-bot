@@ -211,8 +211,8 @@ class Texts(BaseModel):
     already_decided: str
     error: str
     too_long: str
-    report_name: str
-    report_headers: list[str] = Field(min_length=12, max_length=12)
+    shared_report_name: str
+    shared_report_headers: list[str] = Field(min_length=12, max_length=12)
     report_settlement: str
     report_expenses_total: str
     report_settlements_total: str
@@ -220,7 +220,12 @@ class Texts(BaseModel):
     report_closing: str
     report_debt: str
     report_even: str
-    report_notes: list[str]
+    shared_report_notes: list[str]
+    personal_report_name: str
+    personal_report_headers: list[str] = Field(min_length=9, max_length=9)
+    report_personal_total: str
+    report_shared_total: str
+    personal_report_notes: list[str]
 
 
 def load_texts(config_dir: Path) -> Texts:

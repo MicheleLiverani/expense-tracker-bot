@@ -76,7 +76,7 @@ class Conversation:
     settings : Settings
         All settings.
     texts : Texts
-        Used by the Excel report and when the model fails.
+        Used by the Excel reports and when the model fails.
     model : BaseChatModel
         The language model.
     saver : BaseCheckpointSaver
