@@ -149,6 +149,11 @@ class Expense(Entry, Base):
     def _is_personal_in_sql(cls) -> ColumnElement[bool]:
         return cls.share_factor == case(PERSONAL_FACTOR, value=cls.person)
 
+    @property
+    def balance_change(self) -> Decimal:
+        """What this adds to the balance: the part of the person who did not pay."""
+        return self.share_other if self.person == REFERENCE else -self.share_reference
+
 
 class Settlement(Entry, Base):
     """Money one person gave back to the other."""
@@ -159,6 +164,11 @@ class Settlement(Entry, Base):
         CheckConstraint("amount > 0", "settlement_amount_positive"),
         CheckConstraint(KNOWN_PERSON, "known_settlement_person"),
     )
+
+    @property
+    def balance_change(self) -> Decimal:
+        """What this adds to the balance."""
+        return self.amount if self.person == REFERENCE else -self.amount
 
 
 def find_by_name[T: Named](session: Session, table: type[T], name: str) -> T:
@@ -217,18 +227,28 @@ def _set_share_factor(_: Mapper[Any], connection: Connection, expense: Expense) 
         ).scalar_one()
 
 
-def compute_balance(session: Session) -> Decimal:
+def compute_balance(session: Session, before: date | None = None) -> Decimal:
     """Compute what the other person owes the reference person. Negative means the opposite.
 
     Personal expenses add nothing, because nobody owes a part of them.
+
+    Parameters
+    ----------
+    session : Session
+        Reads the expenses database.
+    before : date or None
+        Count only what happened before this day. None counts everything.
+
+    Returns
+    -------
+    Decimal
+        The balance.
     """
-    balance = Decimal(0)
-    for expense in session.scalars(select(Expense)):
-        is_reference = expense.person == REFERENCE
-        balance += expense.share_other if is_reference else -expense.share_reference
-    for payback in session.scalars(select(Settlement)):
-        balance += payback.amount if payback.person == REFERENCE else -payback.amount
-    return balance
+    entries = [*session.scalars(select(Expense)), *session.scalars(select(Settlement))]
+    return sum(
+        (e.balance_change for e in entries if before is None or e.occurred_on < before),
+        Decimal(0),
+    )
 
 
 def make_engine(settings: Settings) -> Engine:

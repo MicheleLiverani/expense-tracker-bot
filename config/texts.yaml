@@ -18,11 +18,24 @@ report_headers:
   - Data
   - Descrizione
   - Totale
-  - Categoria
-  - Sottocategoria
-  - Quota
-  - "Importo {reference}"
-  - "Importo {other}"
+  - "% {reference}"
+  - "Quota {reference}"
+  - "Quota {other}"
   - "Pagato {reference}"
   - "Pagato {other}"
+  - "Differenza {reference}"
+  - "Differenza {other}"
+  - Categoria
+  - Sottocategoria
 report_settlement: "Rimborso"
+report_expenses_total: "Totale spese"
+report_settlements_total: "Totale rimborsi"
+report_opening: "Saldo iniziale"
+report_closing: "Saldo finale"
+report_debt: "{debtor} deve a {creditor}"
+report_even: "in pari"
+# One row each, at the end of the report.
+report_notes:
+  - "Differenza = Pagato - Quota. Se è positiva la persona deve ricevere, se è negativa deve dare."
+  - "Nei rimborsi la Differenza è positiva per chi paga e negativa per chi riceve."
+  - "Non incluse: le spese interamente a carico di chi le ha pagate."
