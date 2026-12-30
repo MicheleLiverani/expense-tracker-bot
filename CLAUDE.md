@@ -98,9 +98,10 @@ a column change reaches the model by itself, but the explanations in `config/pro
 
 - `config.py` is the only module that holds default values. Each settings field names its env var.
   `.env.example` lists every variable with its default, so change both together.
-- `MODEL` is `provider:model`, and `MODEL_API_KEY` goes to that provider, whichever it is. Only the
-  OpenRouter package is installed. It is also the only one that counts the timeout in milliseconds
-  (`build_model`) and does not raise the standard errors of LangChain (`_name_failure`).
+- `MODEL` is `provider:model`, and `MODEL_API_KEY` is passed to the package of that provider. Only the
+  OpenRouter package is installed. It counts the timeout in milliseconds, unlike the others
+  (`build_model`). `_name_failure` reads both the standard errors of LangChain and the plain codes,
+  because only some packages raise the first.
 - `config/` is mounted, not built into the image. Prompt files go through `str.format`, so literal
   braces must be doubled; new placeholders are added in `build_prompt`. `check_prompts` tries them
   all at startup.

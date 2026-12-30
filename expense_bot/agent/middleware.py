@@ -91,8 +91,8 @@ def _read_error(error: Exception) -> dict[str, Any]:
 def _name_failure(error: Exception) -> ModelFailure | None:
     """Recognize a failure we expect. Any other gives None, and keeps its traceback.
 
-    Most provider packages raise the standard errors of LangChain. The one of OpenRouter does not,
-    but its codes say more.
+    Some provider packages raise the standard errors of LangChain. Others, such as the one of
+    OpenRouter, only give the code of the answer.
     """
     if isinstance(error, httpx.TransportError):
         return ModelFailure("busy", type(error).__name__)
@@ -120,7 +120,8 @@ def _name_failure(error: Exception) -> ModelFailure | None:
         if reset.isdigit():
             return ModelFailure("limit", "429", datetime.fromtimestamp(int(reset) / 1000, UTC))
     can_retry = isinstance(error, ModelError) and error.is_retryable
-    if code in (408, 429) or status == 200 or can_retry:
+    server_failed = isinstance(code, int) and code >= 500
+    if code in (408, 429) or status == 200 or server_failed or can_retry:
         return ModelFailure("busy", detail)
     return None
 
