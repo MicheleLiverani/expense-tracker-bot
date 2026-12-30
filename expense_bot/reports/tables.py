@@ -83,7 +83,9 @@ def build_category_table(
 def build_trend_table(
     engine: Engine, settings: Settings, texts: Texts, owner: str | None, today: date, months: int
 ) -> Table | None:
-    """Show the total of each month, from the first one with an expense to the current one.
+    """Show the total of each month up to the current one, and the average.
+
+    The months before the very first expense are left out.
 
     Parameters
     ----------
@@ -109,11 +111,12 @@ def build_trend_table(
     for _ in range(months - 1):
         since = (since - timedelta(days=1)).replace(day=1)
     with Session(engine) as session:
-        expenses = _load_expenses(session, settings, owner, since, today)
-        if not expenses:
+        expenses = _load_expenses(session, settings, owner, date.min, today)
+        if not expenses or expenses[0].occurred_on < since:
             return None
         by_month: dict[date, list[Expense]] = {}
-        month = expenses[-1].occurred_on.replace(day=1)
+        # The months before the very first expense would lower the average.
+        month = max(since, expenses[-1].occurred_on.replace(day=1))
         while month <= today:
             by_month[month] = [e for e in expenses if e.occurred_on.replace(day=1) == month]
             month = (month + timedelta(days=31)).replace(day=1)
@@ -130,8 +133,8 @@ def build_trend_table(
         if month == current:
             label = texts.table_in_progress.format(month=label)
         # Any expense gets a bar, however short.
-        length = max(1, round(LONGEST_BAR * total / totals[highest])) if total else 0
-        rows.append([label, "█" * length, format_number(settings, total)])
+        bar = "█" * max(1, round(LONGEST_BAR * total / totals[highest])) if total else "–"
+        rows.append([label, bar, format_number(settings, total)])
     html = f"<h3>{escape(_name_owner(texts, owner))}</h3>"
     html += _draw_table(rows, strong=(list(totals).index(highest),), left=2)
     summary = "Total of each month, the last one not finished: "
@@ -248,7 +251,7 @@ def build_balance_table(engine: Engine, settings: Settings, texts: Texts) -> Tab
         return [("+" if c > 0 else "") + format_number(settings, c) for c in changes]
 
     rows = [
-        ["", *settings.people.names],
+        [settings.locale.currency, *settings.people.names],
         [texts.table_paid, *(format_number(settings, amount) for amount in paid)],
         [texts.table_share, *write_changes(*(-share for share in shares))],
         [texts.table_paybacks, *write_changes(repaid, -repaid)],

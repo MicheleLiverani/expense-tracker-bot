@@ -352,13 +352,15 @@ class Bot:
         ]
         # Files are deleted once sent, so they are never sent twice.
         reports = [file for file in files if file.exists()]
+        # Something else to show, if Telegram refuses a table.
+        has_more = bool(output.interrupts or (is_answer and last.text))
         # The model can say nothing, or make a call too broken to run. Do not stay silent.
         if is_answer and not (last.text or files):
             raise ModelFailure("empty", "no text and no valid call")
         try:
             for report in reports:
                 if report.suffix == ".html":
-                    await _send_table(chat, report, has_answer=bool(is_answer and last.text))
+                    await _send_table(chat, report, has_more)
                     continue
                 with report.open("rb") as file:
                     await chat.send_document(file, filename=report.name)
@@ -430,8 +432,8 @@ def _add_mark(query: CallbackQuery, mark: str) -> str:
     return f"{text}\n\n{mark}" if text else mark
 
 
-async def _send_table(chat: Chat, file: Path, has_answer: bool) -> None:
-    """Send a table. If Telegram refuses it, the answer of the model says the main number."""
+async def _send_table(chat: Chat, file: Path, has_more: bool) -> None:
+    """Send a table. A refused one is a failure only when nothing else follows it."""
     html = file.read_text(encoding="utf-8")
     # Without skip_entity_detection, amounts and shops could turn into links.
     message = {"html": html, "skip_entity_detection": True}
@@ -441,7 +443,7 @@ async def _send_table(chat: Chat, file: Path, has_answer: bool) -> None:
             "sendRichMessage", api_kwargs={"chat_id": chat.id, "rich_message": message}
         )
     except TelegramError as error:
-        if not has_answer:
+        if not has_more:
             raise
         logger.warning("A table was not sent: %s", error)
 

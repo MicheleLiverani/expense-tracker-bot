@@ -681,6 +681,19 @@ def test_refused_table_leaves_the_answer(play, add, caplog):
     assert "A table was not sent: unsupported tag" in caplog.text
 
 
+def test_refused_table_leaves_the_card(play, add):
+    add()
+    group = FakeChat(GROUP)
+    group.table_error = BadRequest("unsupported tag")
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "le spese, e Eurospin 20"), CONTEXT)
+
+    play(ScriptedModel(calls(TABLE, shared())), scenario)
+    (card,) = group.sent
+    assert card.buttons
+
+
 def test_refused_table_without_an_answer_is_a_failure(play, add):
     add()
     chat = FakeChat(ANNA)

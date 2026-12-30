@@ -74,23 +74,24 @@ def test_categories_of_one_person(build, add, person, total):
 
 
 def test_trend_leaves_the_current_month_out_of_the_average(build, add):
-    add("500.00", occurred_on=date(2026, 7, 31))  # before the first month
+    add("500.00", occurred_on=date(2026, 7, 31))  # before the first month, so August counts
     add("60.00", occurred_on=date(2026, 9, 1), **HALF)
     add("120.00", "Hobby", occurred_on=date(2026, 11, 30), **HALF)
     add("1.00", occurred_on=date(2026, 12, 1), **HALF)
     add("70.00", occurred_on=date(2026, 12, 20), **HALF)  # after today
     summary, html = build(build_trend_table, None, date(2026, 12, 15), 5)
     assert read_rows(html) == [
+        ["ago", "–", "0,00"],
         ["set", "█" * 6, "60,00"],
-        ["ott", "", "0,00"],
+        ["ott", "–", "0,00"],
         ["nov", "█" * 12, "120,00"],
         ["dic, in corso", "█", "1,00"],
     ]
-    assert "Media dei mesi finiti: 60,00 EUR" in html
+    assert "Media dei mesi finiti: 45,00 EUR" in html
     assert "<summary>novembre 2026, il mese più alto</summary>" in html
     assert re.findall(r"<li>(.*?)</li>", html) == ["🎉 Tempo Libero e Svago: 120,00"]
     assert "2026-10 0.00" in summary
-    assert "60.00 on average" in summary
+    assert "45.00 on average" in summary
 
 
 def test_trend_across_the_year_without_a_finished_month(build, add):
@@ -145,20 +146,21 @@ def test_long_list_says_what_is_missing(build, add):
 
 def test_balance_adds_up(build, add, engine):
     add("100.00", share_factor=Decimal("0.6"))
-    add("50.00", person=OTHER, share_factor=Decimal("0.6"))
+    add("50.00", person=OTHER, share_factor=Decimal("0.6"), description="<Coop>")
     add("9.00", "Hobby", **OF_ANNA)
     with Session(engine) as session, session.begin():
         session.add(Settlement(person=OTHER, amount=Decimal("4.00"), occurred_on=LAST))
     summary, html = build(build_balance_table)
     assert "<h3>Bruno deve a Anna: 6,00 EUR</h3>" in html
     assert read_rows(html) == [
-        ["", "Anna", "Bruno"],
+        ["EUR", "Anna", "Bruno"],
         ["Ha pagato", "100,00", "50,00"],
         ["La sua quota", "-90,00", "-60,00"],
         ["Rimborsi", "-4,00", "+4,00"],
         ["Saldo", "+6,00", "-6,00"],
     ]
     assert html.count("<li>") == 2
+    assert "&lt;Coop&gt;" in html
     assert summary == "Bruno owes Anna 6.00 EUR"
 
 
@@ -179,6 +181,8 @@ def test_nothing_to_show(build, add):
     assert build(build_category_table, None, FIRST, LAST) is None
     assert build(build_expense_table, "Anna", FIRST, LAST) is None
     assert build(build_expense_table, "Bruno", FIRST, LAST, "Hobby") is None
+    assert build(build_trend_table, None, LAST, 6) is None
+    add(occurred_on=date(2026, 1, 1))
     assert build(build_trend_table, None, LAST, 6) is None
 
 

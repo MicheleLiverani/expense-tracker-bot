@@ -166,7 +166,7 @@ def test_show_tools_write_a_table(run, add, ctx, name, args, title):
 
 def test_no_table_without_expenses(run):
     result = run(GROUP, "show_expenses", scope="shared")
-    assert (result.content, result.artifact) == ("Nothing is saved. No table was sent.", None)
+    assert (result.content, result.artifact) == ("No expenses match. No table was sent.", None)
 
 
 @pytest.mark.parametrize(

@@ -136,7 +136,7 @@ def _export_report(
 def _send_table(table: Table | None) -> tuple[str, str | None]:
     """Write a table to a file, and return what to tell the model and the file, if any."""
     if table is None:
-        return "Nothing is saved. No table was sent.", None
+        return "No expenses match. No table was sent.", None
     summary, html = table
     path = Path(mkdtemp()) / "table.html"
     path.write_text(html, encoding="utf-8")
