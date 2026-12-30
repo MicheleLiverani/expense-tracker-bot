@@ -125,4 +125,4 @@ uv sync
 ```
 
 With Claude Code, `/work-through-todo` turns the open points of a local `TODO.md` into reviewed pull
-requests, one for each.
+requests. Related points share one.
