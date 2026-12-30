@@ -11,13 +11,14 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
-from telegram.error import BadRequest, Conflict, NetworkError, TimedOut
+from telegram.error import BadRequest, Conflict, Forbidden, NetworkError, TimedOut
 from telegram.ext import Application
 
 from expense_bot.config import Settings
 from expense_bot.db import Expense
 from expense_bot.middleware import ModelFailure
 from expense_bot.telegram import (
+    SUMMARY_REQUEST,
     _format_reset,
     build_request,
     create_chat_context,
@@ -735,7 +736,52 @@ def test_weekly_summary_keeps_an_earlier_failure_in_the_history(play, texts):
         await bot.on_message(written(chat, ANNA, "allora?"), CONTEXT)
 
     play(model, scenario)
-    assert [m.content for m in model.seen[1][-3:-1]] == [texts.model_slow, chat.texts[1]]
+    seen = [m.content for m in model.seen[1][1:]]
+    assert seen == ["libro 20", texts.model_slow, SUMMARY_REQUEST, chat.texts[1], "allora?"]
+
+
+def test_model_sees_the_weekly_summary_in_an_empty_chat(play):
+    """The history must start with a person, so a summary alone would be cut."""
+    chat = FakeChat(ANNA)
+    model = ScriptedModel("sì")
+
+    async def scenario(bot):
+        await start_week(bot, chat)
+        await start_week(bot, chat)  # only the last one counts
+        await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
+
+    play(model, scenario)
+    seen = [m.content for m in model.seen[0][1:]]
+    assert seen == [SUMMARY_REQUEST, chat.texts[1], "così tanto?"]
+
+
+@pytest.mark.parametrize("button", [0, 1])
+def test_a_tap_does_not_hide_the_weekly_summary_from_the_model(play, button):
+    chat = FakeChat(ANNA)
+    model = ScriptedModel(calls(("add_personal_expense", PERSONAL_ARGS)), "sì")
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "libro 20"), CONTEXT)
+        await start_week(bot, chat)
+        await bot.on_tap(tapped(chat, ANNA, chat.sent[0], button), CONTEXT)
+        await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
+
+    play(model, scenario)
+    assert [m.content for m in model.seen[1][-2:]] == [chat.texts[1], "così tanto?"]
+
+
+def test_log_says_why_a_message_was_not_delivered(play, no_wait, caplog):
+    """A bot cannot write first to a person who never opened its chat."""
+    chat = FakeChat(ANNA)
+    chat.failures = [Forbidden("bot can't initiate conversation with a user")] * 10
+
+    async def scenario(bot):
+        await start_week(bot, chat)
+        await asyncio.sleep(0.05)
+
+    play(ScriptedModel(), scenario)
+    assert chat.texts == []
+    assert "not delivered: Forbidden: bot can't initiate conversation" in caplog.text
 
 
 def test_weekly_summary_arrives_later_when_telegram_is_unreachable(play, no_wait):
