@@ -166,8 +166,28 @@ class Conversation:
         turn = _build_turn(messages, await self.get_open_cards(ctx))
         # The model can answer nothing, or make a call too broken to run. Do not stay silent.
         if not (turn.reply or turn.cards or turn.reports):
+            await self.record_reply(ctx, self._error)
             return replace(turn, reply=self._error)
         return turn
+
+    async def record_reply(self, ctx: ChatContext, text: str) -> None:
+        """Add to the history what the person read instead of an answer of the model.
+
+        Without it the model, and its trace, would not know why the last request failed. While a
+        card is open nothing is added, because a new step would close it.
+
+        Parameters
+        ----------
+        ctx : ChatContext
+            The chat.
+        text : str
+            What the person read.
+        """
+        state = await self._get_state(ctx.chat_id)
+        if not state.interrupts:
+            await self._agent.aupdate_state(
+                _build_run_config(ctx.chat_id), {"messages": [AIMessage(text)]}, as_node="model"
+            )
 
     async def decide_card(
         self, ctx: ChatContext, card_id: str, approve: bool

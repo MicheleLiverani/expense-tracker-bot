@@ -63,7 +63,8 @@ def check_history(messages):
             continue
         assert not waiting, "tool call without a result"
         if message.type == "ai":
-            waiting = {call["id"] for call in message.tool_calls}
+            # Providers get the malformed calls too.
+            waiting = {call["id"] for call in message.tool_calls + message.invalid_tool_calls}
     assert not waiting, "tool call without a result"
 
 

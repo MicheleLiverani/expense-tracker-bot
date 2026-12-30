@@ -507,15 +507,47 @@ def test_model_error_then_recovery(talk):
     talk(model, scenario)
 
 
+def test_model_reads_what_the_person_was_told(talk):
+    model = ScriptedModel(ConnectionError("down"), "eccomi")
+
+    async def scenario(chat):
+        with pytest.raises(ConnectionError):
+            await chat.answer_message(GROUP, "Eurospin 20")
+        await chat.record_reply(GROUP, "Il modello è occupato.")
+        await chat.answer_message(GROUP, "perché?")
+
+    talk(model, scenario)
+    assert [(m.type, m.content) for m in model.seen[1][1:]] == [
+        ("human", "Anna: Eurospin 20"),
+        ("ai", "Il modello è occupato."),
+        ("human", "Anna: perché?"),
+    ]
+
+
+def test_recording_a_reply_keeps_open_cards(talk, amounts):
+    async def scenario(chat):
+        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
+        await chat.record_reply(GROUP, "Qualcosa è andato storto.")
+        assert await chat.get_open_cards(GROUP) == [card]
+        assert (await chat.decide_card(GROUP, card.id, approve=True))[0] == "saved"
+
+    talk(ScriptedModel(calls(shared())), scenario)
+    assert amounts() == [20]
+
+
 BROKEN = {"name": "add_shared_expense", "args": '{"amount": 2', "id": "x", "error": None}
 
 
 @pytest.mark.parametrize("answer", [AIMessage(""), AIMessage("", invalid_tool_calls=[BROKEN])])
 def test_an_empty_answer_is_never_silent(talk, texts, answer):
+    model = ScriptedModel(answer, "eccomi")
+
     async def scenario(chat):
         assert (await chat.answer_message(GROUP, "Eurospin 20")).reply == texts.error
+        await chat.answer_message(GROUP, "perché?")
 
-    talk(ScriptedModel(answer), scenario)
+    talk(model, scenario)
+    assert model.seen[1][-2].content == texts.error
 
 
 def test_a_file_without_a_reply_is_not_an_error(talk, add):

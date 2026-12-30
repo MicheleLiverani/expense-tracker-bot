@@ -45,7 +45,8 @@ cancelled. `trim` also repairs tool calls that lost their result, because provid
 with a reason. `telegram.py` picks the text (`model_<reason>` in `texts.yaml`) and logs one line. Any
 other exception must keep its traceback, so add to the known ones explicitly. Only `busy` is retried,
 inside the deadline of the whole message (`ChatContext.deadline`), which never interrupts a tool.
-After a tap on save, never tell the person to try again unless the save failed.
+After a tap on save, never tell the person to try again unless the save failed. What the person reads
+instead of an answer goes in the history too (`record_reply`), so the model knows why a request failed.
 
 **Tools per chat.** `WRITE_TOOLS_BY_KIND` and `READ_TOOLS_BY_KIND` in `tools.py` are the allowlist.
 It is applied twice: when tools are offered to the model, and again when one is called. A new tool
