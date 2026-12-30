@@ -178,8 +178,6 @@ def test_crash_while_saving_is_a_failed_card(talk, amounts, monkeypatch):
         (GROUP, ("get_balance", {})),
         (GROUP, ("query_expenses", {"sql": "SELECT '\ud800'"})),
         (GROUP, shared(1e30)),
-        (ANNA, ("add_settlement", {"payer": "Anna", "amount": 5, "occurred_on": "2026-12-26"})),
-        (ANNA, ("no_such_tool", {})),
     ],
 )
 def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
@@ -224,14 +222,19 @@ def test_model_is_offered_the_tools_of_the_chat(talk, ctx, tools):
         (GROUP, ("add_personal_expense", PERSONAL_ARGS)),
         (ANNA, shared()),
         (ANNA, ("add_settlement", {"payer": "Anna", "amount": 5, "occurred_on": "2026-12-26"})),
+        (GROUP, ("export_personal_report", {})),
+        (ANNA, ("export_shared_report", {})),
+        (ANNA, ("no_such_tool", {})),
     ],
 )
-def test_tool_of_another_chat_never_shows_a_card(talk, ctx, call):
+def test_tool_of_another_chat_is_refused(talk, add, ctx, call):
     """A model can call a tool it was not offered."""
+    add()
     model = ScriptedModel(calls(call), "Non riesco.")
 
     async def scenario(chat):
-        assert (await chat.answer_message(ctx, "prova")).cards == []
+        turn = await chat.answer_message(ctx, "prova")
+        assert (turn.reply, turn.cards, turn.reports) == ("Non riesco.", [], [])
 
     talk(model, scenario)
     assert "does not exist in this chat" in model.seen[1][-1].content
@@ -496,17 +499,6 @@ def test_long_turn_not_cut(talk, env):
     assert len(asked) == 3
 
 
-def test_model_error_then_recovery(talk):
-    model = ScriptedModel(ConnectionError("down"), "eccomi")
-
-    async def scenario(chat):
-        with pytest.raises(ConnectionError):
-            await chat.answer_message(GROUP, "ciao")
-        assert (await chat.answer_message(GROUP, "ci sei?")).reply == "eccomi"
-
-    talk(model, scenario)
-
-
 def test_model_reads_what_the_person_was_told(talk):
     model = ScriptedModel(ConnectionError("down"), "eccomi")
 
@@ -587,21 +579,6 @@ def test_threads_are_separate_and_group_names_sender(talk):
     talk(model, scenario)
     assert [m.content for m in model.seen[0][1:]] == ["segreto"]
     assert [m.content for m in model.seen[1][1:]] == ["Anna: ciao"]
-
-
-@pytest.mark.parametrize(
-    ("ctx", "name"), [(GROUP, "export_personal_report"), (ANNA, "export_shared_report")]
-)
-def test_report_of_another_chat_is_refused(talk, add, ctx, name):
-    add()
-    model = ScriptedModel(calls((name, {})), "Chiedilo nell'altra chat.")
-
-    async def scenario(chat):
-        turn = await chat.answer_message(ctx, "excel")
-        assert (turn.reply, turn.reports) == ("Chiedilo nell'altra chat.", [])
-
-    talk(model, scenario)
-    assert "does not exist in this chat" in model.seen[-1][-1].content
 
 
 def test_report_is_returned_once(talk, add):
@@ -693,5 +670,7 @@ def test_build_model(env, monkeypatch):
     assert type(model).__name__ == "ChatOpenRouter"
     assert vars(model)["request_timeout"] == 60_000  # milliseconds
     assert vars(model)["temperature"] == 0
-    warmer = build_model(Settings.from_env(env | {"MODEL_TEMPERATURE": "0.5"}))
-    assert vars(warmer)["temperature"] == 0.5
+    changes = {"MODEL_TEMPERATURE": "0.5", "MODEL_BASE_URL": "https://example.com/v1"}
+    changed = vars(build_model(Settings.from_env(env | changes)))
+    assert changed["temperature"] == 0.5
+    assert "https://example.com/v1" in changed.values()

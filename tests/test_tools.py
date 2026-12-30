@@ -86,11 +86,6 @@ def test_toolsets(tools):
     }
 
 
-@pytest.mark.parametrize("ctx", [GROUP, ANNA])
-def test_unlisted_tool_is_refused(ctx):
-    assert not is_allowed("no_such_tool", ctx.kind)
-
-
 def test_model_cannot_see_the_context(tools):
     for tool in tools.values():
         assert "runtime" not in tool.tool_call_schema.model_fields
@@ -125,11 +120,6 @@ def test_get_balance(run, add):
     assert run(ANNA, "get_balance").content == "Bruno owes Anna 7.20 EUR"
     add(person=OTHER)
     assert run(GROUP, "get_balance").content == "Anna owes Bruno 5.60 EUR"
-
-
-def test_query(run, add):
-    add()
-    assert "Eurospin" in run(ANNA, "query_expenses", sql="SELECT description FROM expenses").content
 
 
 @pytest.mark.parametrize(

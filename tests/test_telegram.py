@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
 from telegram.error import BadRequest, Conflict, NetworkError, TimedOut
+from telegram.ext import Application
 
 from expense_bot.config import Settings
 from expense_bot.db import Expense
@@ -18,6 +19,7 @@ from expense_bot.telegram import (
     _format_reset,
     build_request,
     create_chat_context,
+    main,
     message_filter,
 )
 from tests.fakes import ScriptedModel, calls, query, refused, shared
@@ -455,17 +457,17 @@ def test_card_decided_before_a_restart(play, saved, texts):
     assert saved() == 1
 
 
-def test_too_long_message(play):
+def test_too_long_message(play, env):
     model = ScriptedModel("ok")
     chat = FakeChat(ANNA)
 
     async def scenario(bot):
-        await bot.on_message(written(chat, ANNA, "x" * 1001), None)
+        await bot.on_message(written(chat, ANNA, "x" * 6), None)
         assert model.seen == []
-        await bot.on_message(written(chat, ANNA, "x" * 1000), None)
+        await bot.on_message(written(chat, ANNA, "x" * 5), None)
 
-    play(model, scenario)
-    assert chat.texts == ["Messaggio troppo lungo (massimo 1000 caratteri).", "ok"]
+    play(model, scenario, Settings.from_env(env | {"MAX_MESSAGE_CHARS": "5"}))
+    assert chat.texts == ["Messaggio troppo lungo (massimo 5 caratteri).", "ok"]
 
 
 def test_model_error_replies(play, texts):
@@ -689,23 +691,6 @@ def test_long_reply_split_without_parse_mode(play):
     assert all("parse_mode" not in message.options for message in chat.sent)
 
 
-def test_report_sent_and_file_removed(play, add, tmp_path, monkeypatch):
-    add()
-    folder = tmp_path / "report"
-    folder.mkdir()
-    monkeypatch.setattr("expense_bot.report.mkdtemp", lambda: str(folder))
-    chat = FakeChat(ANNA)
-    period = {"since": "2026-12-01", "until": "2026-12-31"}
-
-    async def scenario(bot):
-        await bot.on_message(written(chat, ANNA, "excel"), None)
-
-    play(ScriptedModel(calls(("export_personal_report", period)), "Ecco."), scenario)
-    assert chat.files == [("mie_spese_2026-12-01_2026-12-31.xlsx", b"PK")]
-    assert chat.texts == ["Ecco."]
-    assert not folder.exists()
-
-
 def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
     add(occurred_on=date(2026, 11, 5))
     add()
@@ -723,10 +708,11 @@ def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
 
     # One after the other, so that both are in different steps of the same turn.
     play(ScriptedModel(calls(november), calls(december), "Ecco."), scenario)
-    assert [name for name, _ in chat.files] == [
-        "mie_spese_2026-11-01_2026-11-30.xlsx",
-        "mie_spese_2026-12-01_2026-12-31.xlsx",
+    assert chat.files == [
+        ("mie_spese_2026-11-01_2026-11-30.xlsx", b"PK"),
+        ("mie_spese_2026-12-01_2026-12-31.xlsx", b"PK"),
     ]
+    assert chat.texts == ["Ecco."]
     assert not any(folder.exists() for folder in folders)
 
 
@@ -747,6 +733,27 @@ def test_dates_follow_when_the_message_was_sent(play, add):
     assert [name for name, _ in chat.files] == ["mie_spese_2025-03-01_2025-03-15.xlsx"]
 
 
+def test_main_starts_and_stops_the_bot(env, engine, monkeypatch):
+    """Only the connection to Telegram is missing."""
+    for name, value in (env | {"OPENROUTER_API_KEY": "key"}).items():
+        monkeypatch.setenv(name, value)
+    handled = []
+
+    def run(application, allowed_updates):
+        async def start_and_stop():
+            await application.post_init(application)
+            handled.extend(handler.callback.__name__ for handler in application.handlers[0])
+            handled.extend(callback.__name__ for callback in application.error_handlers)
+            await application.post_shutdown(application)
+
+        asyncio.run(start_and_stop())
+        assert allowed_updates == ["message", "callback_query"]
+
+    monkeypatch.setattr(Application, "run_polling", run)
+    main()
+    assert handled == ["on_message", "on_tap", "on_error"]
+
+
 def test_only_new_text_messages_are_handled():
     def message(**content):
         return Message(1, datetime.now(UTC), Chat(1, "private"), User(1, "Anna", False), **content)
@@ -754,13 +761,3 @@ def test_only_new_text_messages_are_handled():
     assert message_filter.check_update(Update(1, message=message(text="ciao")))
     assert not message_filter.check_update(Update(1, edited_message=message(text="ciao")))
     assert not message_filter.check_update(Update(1, message=message(caption="foto")))
-
-
-def test_message_limit_is_configurable(play, env):
-    chat = FakeChat(ANNA)
-
-    async def scenario(bot):
-        await bot.on_message(written(chat, ANNA, "x" * 6), None)
-
-    play(ScriptedModel(), scenario, Settings.from_env(env | {"MAX_MESSAGE_CHARS": "5"}))
-    assert chat.texts == ["Messaggio troppo lungo (massimo 5 caratteri)."]

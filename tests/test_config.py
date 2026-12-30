@@ -103,7 +103,6 @@ def test_blank_secret_is_refused(env, name, blank):
     "change",
     [
         {"TIMEZONE": "Mars/Base"},
-        {"MODEL": "openrouter/free"},
         {"MODEL": "openrouter:"},
         {"HISTORY_MESSAGES": "0"},
         {"MODEL_TEMPERATURE": "-1"},

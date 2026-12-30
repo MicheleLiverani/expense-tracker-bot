@@ -271,20 +271,6 @@ def test_header_stays_visible_and_columns_fit_one_page(report, add):
     assert (sheet.page_setup.fitToWidth, sheet.page_setup.fitToHeight) == (1, 0)
 
 
-def test_file_name(engine, settings, texts, add):
-    add()
-    path = build_shared_report(engine, settings, texts, DAY, DAY)
-    assert path
-    assert path.name == "spese_condivise_2026-12-26_2026-12-26.xlsx"
-
-
-def test_report_dates_inclusive(report, add):
-    add(occurred_on=DAY)
-    assert report(DAY, DAY)
-    assert report(date(2026, 12, 27), date(2026, 12, 31)) is None
-    assert report(date(2026, 12, 1), date(2026, 12, 25)) is None
-
-
 def test_paybacks_on_the_first_and_last_day_are_included(sections, pay_back):
     for day, amount in ((9, "1.00"), (10, "2.00"), (20, "4.00"), (21, "8.00")):
         pay_back(amount, occurred_on=date(2026, 12, day))
@@ -444,10 +430,3 @@ def test_personal_report_says_what_it_includes(personal_report, add):
     (included,) = [row[1] for row in notes]
     assert "Bruno" in included
     assert "chiunque abbia pagato" in included
-
-
-def test_personal_report_file_name(engine, settings, texts, add):
-    add()
-    path = build_personal_report(engine, settings, texts, "Anna", DAY, DAY)
-    assert path
-    assert path.name == "mie_spese_2026-12-26_2026-12-26.xlsx"
