@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER, REFERENCE
-from expense_bot.db import Settlement, compute_balance
+from expense_bot.db import Expense, Settlement, compute_balance
 from expense_bot.report import build_report
 
 DAY = date(2026, 12, 26)
@@ -166,6 +166,20 @@ def test_every_column_adds_up_to_its_total(sections, engine, add, pay_back):
     assert (add_up(8), add_up(9)) == closing[8:10]
     with Session(engine) as session:
         assert closing[8] == float(compute_balance(session))
+
+
+def test_edit_during_the_export_is_not_half_seen(sections, engine, add, monkeypatch):
+    moved = add("100.00", "Ristoranti e Bar", occurred_on=date(2026, 11, 30))
+    add("20.00", "Ristoranti e Bar")
+
+    def edit_then_compute(session, before):
+        with Session(engine) as admin, admin.begin():
+            admin.get_one(Expense, moved).occurred_on = date(2026, 12, 1)
+        return compute_balance(session, before)
+
+    monkeypatch.setattr("expense_bot.report.compute_balance", edit_then_compute)
+    _table, (opening, *_totals, closing), _notes = sections()
+    assert (opening[8], closing[8]) == (50, 60)
 
 
 def test_totals_without_paybacks(sections, add):

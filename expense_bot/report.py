@@ -70,6 +70,8 @@ def build_report(
         The file, in its own temporary folder, or None when there is nothing to report.
     """
     with Session(engine) as session:
+        # One transaction, so an edit on the admin page cannot fall between two reads.
+        session.connection().exec_driver_sql("BEGIN")
         expenses = session.scalars(
             select(Expense)
             .where(Expense.occurred_on.between(since, until))
