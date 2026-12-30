@@ -25,6 +25,8 @@ model_setup: "🔧 Il modello non è disponibile e riprovare non serve: va contr
 model_too_long: "🧩 Non sono riuscito a completare la richiesta. Prova con una domanda più semplice."
 model_empty: "🤷 Il modello non ha dato una risposta. Prova a riscrivere il messaggio."
 too_long: "Messaggio troppo lungo (massimo {max} caratteri)."
+# Sent every Monday in the private chats. The total of each category follows.
+weekly_summary: "📅 Le tue spese personali dal {since} al {until}\nTotale: {total} ({change} rispetto alla settimana prima)"
 # The report of the group.
 shared_report_name: "spese_condivise_{since}_{until}.xlsx"
 shared_report_headers:

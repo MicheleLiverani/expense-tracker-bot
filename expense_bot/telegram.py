@@ -3,13 +3,14 @@
 import asyncio
 import logging
 import shutil
+from collections import defaultdict
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from itertools import batched
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
@@ -30,6 +31,7 @@ from telegram.ext import (
     Application,
     CallbackQueryHandler,
     ContextTypes,
+    JobQueue,
     MessageHandler,
     filters,
 )
@@ -49,6 +51,7 @@ from expense_bot.cards import render_card
 from expense_bot.config import Settings, Texts, load_texts
 from expense_bot.db import PERSONAL, SHARED, make_engine
 from expense_bot.middleware import CANCELLED, INTERRUPTED, ModelFailure, check_prompts
+from expense_bot.summary import build_weekly_summary
 from expense_bot.tools import ChatContext
 
 logger = logging.getLogger(__name__)
@@ -58,6 +61,8 @@ SAVE = "s"
 CANCEL = "c"
 RESEND_DELAYS = (5, 10)  # seconds to wait before each new attempt
 TYPING_SECONDS = 4  # Telegram hides "typing" after 5
+MONDAY = 1  # the library counts from Sunday
+SUMMARY_HOUR = 9
 
 
 def create_chat_context(
@@ -121,7 +126,8 @@ class Bot:
         self._card_messages: dict[str, Message] = {}  # open cards, to mark them when superseded
         # Decided cards, to repeat the outcome on a second tap. One that is still open may be saved.
         self._marks: dict[str, str] = {}
-        self._unanswered: dict[int, str] = {}  # what each chat read when a request failed
+        # What each chat read since its last message, and the model did not write.
+        self._unseen: defaultdict[int, list[str]] = defaultdict(list)
 
     async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Cancel open cards, then answer a new message."""
@@ -137,12 +143,11 @@ class Bot:
             await chat.send_message(self._texts.too_long.format(max=limit))
             return
         content = f"{ctx.person}: {message.text}" if ctx.kind == SHARED else message.text
-        messages: list[AnyMessage] = [HumanMessage(content)]
         async with _show_typing(chat):
             await self._cancel_open_cards(ctx)
-            # Without what the person read, the model would not know why the last request failed.
-            if told := self._unanswered.pop(ctx.chat_id, None):
-                messages.insert(0, AIMessage(told))
+            # Without them the model would not know, for example, why the last request failed.
+            unseen = [AIMessage(text) for text in self._unseen.pop(ctx.chat_id, [])]
+            messages: list[AnyMessage] = [*unseen, HumanMessage(content)]
             output = await run_agent(self._agent, self._settings, ctx, {"messages": messages})
         await self._send_answer(chat, ctx, output)
 
@@ -203,7 +208,7 @@ class Bot:
                 text = template.format(card=_add_mark(query, mark))
                 # The model knows the card already, and could learn to write "saved" by itself.
                 told = template.format(card="").strip()
-            self._unanswered[ctx.chat_id] = told
+            self._unseen[ctx.chat_id].append(told)
             await self._send_surely(chat, text, context)
 
     async def on_error(self, update: object, context: Any) -> None:
@@ -215,7 +220,17 @@ class Bot:
         chat, ctx = allowed
         _log_failure(context.error, ctx)
         text = self._explain(context.error)
-        self._unanswered[ctx.chat_id] = text
+        self._unseen[ctx.chat_id].append(text)
+        await self._send_surely(chat, text, context)
+
+    async def send_weekly_summary(self, context: Any) -> None:
+        """Send a person the total of their personal expenses of the last week."""
+        chat_id, person = context.job.chat_id, context.job.data
+        today = self._settings.locale.get_local_day(datetime.now(UTC))
+        text = build_weekly_summary(self._engine, self._settings, self._texts, person, today)
+        self._unseen[chat_id].append(text)
+        chat = Chat(chat_id, Chat.PRIVATE)
+        chat.set_bot(context.bot)
         await self._send_surely(chat, text, context)
 
     def _get_allowed_chat(self, update: Any) -> tuple[Chat, ChatContext] | None:
@@ -460,6 +475,15 @@ def main() -> None:
         application.add_handler(MessageHandler(message_filter, bot.on_message))
         application.add_handler(CallbackQueryHandler(bot.on_tap))
         application.add_error_handler(bot.on_error)
+        for person in settings.people.both:
+            cast("JobQueue", application.job_queue).run_daily(
+                bot.send_weekly_summary,
+                time(SUMMARY_HOUR, tzinfo=settings.locale.timezone),
+                days=(MONDAY,),
+                chat_id=person.id,  # a private chat has the same id as the person
+                data=person.name,
+                job_kwargs={"misfire_grace_time": None},  # send it even if the computer was asleep
+            )
         logger.info("Bot started")
 
     async def stop(_: Application) -> None:

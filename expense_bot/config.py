@@ -236,6 +236,7 @@ class Texts(BaseModel):
     model_too_long: str
     model_empty: str
     too_long: str
+    weekly_summary: str
     shared_report_name: str
     shared_report_headers: list[str] = Field(min_length=12, max_length=12)
     report_settlement: str

@@ -3,6 +3,7 @@ import socket
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import func, select
@@ -647,17 +648,83 @@ def test_dates_follow_when_the_message_was_sent(play, add):
     assert [name for name, _ in chat.files] == ["mie_spese_2025-03-01_2025-03-15.xlsx"]
 
 
+class FakeTelegram:
+    """Stands in for the bot of the library, and sends to one fake chat."""
+
+    def __init__(self, chat):
+        self.chat = chat
+
+    async def send_message(self, chat_id, text, **_):
+        assert chat_id == self.chat.id
+        await self.chat.send_message(text)
+
+
+def start_week(bot, chat):
+    """Do what the scheduler does on Monday, for Anna."""
+    job = SimpleNamespace(chat_id=ANNA, data="Anna")
+    context = SimpleNamespace(job=job, bot=FakeTelegram(chat), **vars(CONTEXT))
+    return bot.send_weekly_summary(context)
+
+
+def test_weekly_summary_goes_in_the_private_chat_and_in_the_history(play, monkeypatch):
+    chat = FakeChat(ANNA)
+    monkeypatch.setattr(
+        "expense_bot.telegram.build_weekly_summary", lambda *args: f"{args[3]} {args[4]}"
+    )
+    model = ScriptedModel("uno", "due")
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "ciao"), CONTEXT)
+        await start_week(bot, chat)
+        await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
+
+    play(model, scenario)
+    sent = f"Anna {datetime.now(ZoneInfo('Europe/Rome')).date()}"
+    assert chat.texts == ["uno", sent, "due"]
+    assert [m.content for m in model.seen[1][-2:]] == [sent, "così tanto?"]
+
+
+def test_weekly_summary_keeps_an_earlier_failure_in_the_history(play, texts):
+    chat = FakeChat(ANNA)
+    model = ScriptedModel(ModelFailure("slow", "detail"), "due")
+
+    async def scenario(bot):
+        update = written(chat, ANNA, "libro 20")
+        with pytest.raises(ModelFailure) as caught:
+            await bot.on_message(update, CONTEXT)
+        await bot.on_error(update, SimpleNamespace(error=caught.value, **vars(CONTEXT)))
+        await start_week(bot, chat)
+        await bot.on_message(written(chat, ANNA, "allora?"), CONTEXT)
+
+    play(model, scenario)
+    assert [m.content for m in model.seen[1][-3:-1]] == [texts.model_slow, chat.texts[1]]
+
+
+def test_weekly_summary_arrives_later_when_telegram_is_unreachable(play, no_wait):
+    chat = FakeChat(ANNA)
+    chat.failures = [TimedOut()]
+
+    async def scenario(bot):
+        await start_week(bot, chat)
+        await asyncio.sleep(0.05)
+
+    play(ScriptedModel(), scenario)
+    (text,) = chat.texts
+    assert "Le tue spese personali" in text
+
+
 def test_main_starts_and_stops_the_bot(env, engine, monkeypatch):
     """Only the connection to Telegram is missing."""
     for name, value in (env | {"OPENROUTER_API_KEY": "key"}).items():
         monkeypatch.setenv(name, value)
-    handled = []
+    handled, jobs = [], []
 
     def run(application, allowed_updates):
         async def start_and_stop():
             await application.post_init(application)
             handled.extend(handler.callback.__name__ for handler in application.handlers[0])
             handled.extend(callback.__name__ for callback in application.error_handlers)
+            jobs.extend(application.job_queue.jobs())
             await application.post_shutdown(application)
 
         asyncio.run(start_and_stop())
@@ -666,6 +733,11 @@ def test_main_starts_and_stops_the_bot(env, engine, monkeypatch):
     monkeypatch.setattr(Application, "run_polling", run)
     main()
     assert handled == ["on_message", "on_tap", "on_error"]
+    assert [(job.chat_id, job.data) for job in jobs] == [(ANNA, "Anna"), (BRUNO, "Bruno")]
+    for job in jobs:
+        monday = job.job.trigger.get_next_fire_time(None, NOW)  # NOW is a Saturday
+        assert monday.isoformat() == "2026-12-28T09:00:00+01:00"
+        assert job.job.misfire_grace_time is None  # late is better than never
 
 
 def test_only_new_text_messages_are_handled():
