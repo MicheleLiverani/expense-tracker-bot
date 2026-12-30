@@ -59,7 +59,7 @@ def test_required_values_and_paths(env, tmp_path):
     assert s.people.names == ("Anna", "Bruno")
     assert [s.people.get_role(name) for name in s.people.names] == ["reference", "other"]
     assert s.people.reference.emoji == s.people.other.emoji == "👤"
-    assert [person.color for person in s.people.both] == ["ADD8E6", "FFC0CB"]
+    assert [str(person.color) for person in s.people.both] == ["lightblue", "pink"]
     assert s.app.expenses_db == tmp_path / "expenses.db"
     assert s.app.conversations_db == tmp_path / "conversations.db"
 
@@ -131,9 +131,9 @@ def test_model_without_provider_is_explained(env):
     assert Settings.from_env(env | {"MODEL": model}).model.name == model
 
 
-@pytest.mark.parametrize("color", ["pink", "#FFF", "#C6EFCEFF", "##C6EFCE", "C6EFCE\n"])
+@pytest.mark.parametrize("color", ["rosa", "##C6EFCE"])
 def test_wrong_color_is_explained(env, color):
-    with pytest.raises(SystemExit, match="OTHER_PERSON_COLOR: .*six hexadecimal digits"):
+    with pytest.raises(SystemExit, match="OTHER_PERSON_COLOR: .*not a valid color"):
         Settings.from_env(env | {"OTHER_PERSON_COLOR": color})
 
 

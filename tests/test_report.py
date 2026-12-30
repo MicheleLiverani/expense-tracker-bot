@@ -225,8 +225,16 @@ def test_colour_tells_who_paid(report, add, pay_back):
     assert {sheet[cell].font.name for cell in ("A1", "B2", "B3", "B5")} == {"Calibri"}
 
 
-def test_colors_come_from_the_settings(env, engine, texts, add):
-    colors = {"REFERENCE_PERSON_COLOR": "#C6EFCE", "OTHER_PERSON_COLOR": "ffeb9c"}
+@pytest.mark.parametrize(
+    ("reference", "other", "expected"),
+    [
+        ("#C6EFCE", "ffeb9c", ["00c6efce", "00ffeb9c"]),
+        ("lightyellow", "#CEF", ["00ffffe0", "00cceeff"]),
+        ("#C6EFCE80", "pink", ["00c6efce", "00ffc0cb"]),  # Excel gets no transparency
+    ],
+)
+def test_colors_come_from_the_settings(env, engine, texts, add, reference, other, expected):
+    colors = {"REFERENCE_PERSON_COLOR": reference, "OTHER_PERSON_COLOR": other}
     settings = Settings.from_env(env | colors)
     add(occurred_on=date(2026, 12, 1))
     add(person=OTHER, occurred_on=date(2026, 12, 2))
@@ -240,7 +248,7 @@ def test_colors_come_from_the_settings(env, engine, texts, add):
     ):
         sheet = openpyxl.load_workbook(path)["EUR"]
         found = [sheet[cell].fill.fgColor.rgb for cell in cells]
-        assert found == ["00C6EFCE", "00ffeb9c"] * (len(cells) // 2)
+        assert found == expected * (len(cells) // 2)
 
 
 def test_cells_are_readable(report, add):

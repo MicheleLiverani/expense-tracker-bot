@@ -4,7 +4,6 @@ This is the only module that holds default values.
 """
 
 import os
-import re
 from collections.abc import Mapping
 from datetime import date, datetime
 from pathlib import Path
@@ -22,6 +21,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_extra_types.color import Color
 
 # The database stores who paid as a role, so names and ids live only in the settings.
 Role = Literal["reference", "other"]
@@ -48,7 +48,7 @@ class PersonSettings(_Group):
     id: int
     name: str
     emoji: str
-    color: str
+    color: Color
 
 
 class PeopleSettings(_Group):
@@ -57,25 +57,17 @@ class PeopleSettings(_Group):
     reference_id: int = Field(alias="REFERENCE_PERSON_ID")
     reference_name: str = Field(alias="REFERENCE_PERSON_NAME")
     reference_emoji: str = Field("👤", alias="REFERENCE_PERSON_EMOJI")
-    reference_color: str = Field("ADD8E6", alias="REFERENCE_PERSON_COLOR")
+    reference_color: Color = Field(Color("lightblue"), alias="REFERENCE_PERSON_COLOR")
     other_id: int = Field(alias="OTHER_PERSON_ID")
     other_name: str = Field(alias="OTHER_PERSON_NAME")
     other_emoji: str = Field("👤", alias="OTHER_PERSON_EMOJI")
-    other_color: str = Field("FFC0CB", alias="OTHER_PERSON_COLOR")
-
-    @field_validator("reference_color", "other_color")
-    @classmethod
-    def _read_color(cls, value: str) -> str:
-        color = value.removeprefix("#")
-        if not re.fullmatch("[0-9A-Fa-f]{6}", color):
-            raise ValueError("write six hexadecimal digits, such as #ADD8E6")
-        return color
+    other_color: Color = Field(Color("pink"), alias="OTHER_PERSON_COLOR")
 
     @model_validator(mode="after")
     def _check_people_differ(self) -> Self:
         if self.reference_id == self.other_id or self.reference_name == self.other_name:
             raise ValueError("REFERENCE_PERSON and OTHER_PERSON must have different ids and names")
-        if self.reference_color.upper() == self.other_color.upper():
+        if self.reference_color == self.other_color:
             raise ValueError("REFERENCE_PERSON_COLOR and OTHER_PERSON_COLOR must be different")
         return self
 

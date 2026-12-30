@@ -218,8 +218,9 @@ def _write_file(
     book = Workbook()
     sheet = book.worksheets[0]
     sheet.title = settings.locale.currency
+    # Excel takes six hexadecimal digits, without the # and the transparency.
     fills: dict[str, PatternFill] = {
-        role: PatternFill("solid", fgColor=person.color)
+        role: PatternFill("solid", fgColor=person.color.as_hex("long")[1:7])
         for role, person in zip((REFERENCE, OTHER), settings.people.both, strict=True)
     }
     _append_header(sheet, columns, headers, fills)
