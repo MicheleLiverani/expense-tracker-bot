@@ -670,6 +670,22 @@ def test_report_is_removed_even_if_it_cannot_be_sent(play, add, tmp_path, monkey
     assert not folder.exists()
 
 
+def test_file_sent_before_the_tap_counts_as_an_answer(play, add):
+    """The model may have nothing to add once the card is saved."""
+    add()
+    group = FakeChat(GROUP)
+    model = ScriptedModel(calls(shared(), ("export_shared_report", {})), "")
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20, e l'excel"), CONTEXT)
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+
+    play(model, scenario)
+    assert len(group.files) == 1
+    (card,) = group.texts
+    assert card.endswith("✅ Salvata")
+
+
 def test_dates_follow_when_the_message_was_sent(play, add):
     """A message can wait while the bot is off. 23:30 UTC is already the next day in Rome."""
     add(occurred_on=date(2025, 3, 10))
