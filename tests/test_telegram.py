@@ -24,7 +24,7 @@ class FakeChat:
         self.sent = []
         self.files = []
         self.widgets = []
-        self.refuse_widgets = False
+        self.widget_error = None
 
     async def send_message(self, text, **options):
         message = SimpleNamespace(text=text, date=NOW, buttons=options.pop("reply_markup", None))
@@ -46,8 +46,8 @@ class FakeChat:
 
     async def _do_api_request(self, endpoint, api_kwargs):
         assert (endpoint, api_kwargs["chat_id"]) == ("sendWidget", self.id)
-        if self.refuse_widgets:
-            raise BadRequest("INPUT_MEDIA_WIDGET_TOO_LARGE")
+        if self.widget_error:
+            raise self.widget_error
         assert api_kwargs["html"].startswith("<style>")
         self.widgets.append(api_kwargs["caption"])
 
@@ -378,39 +378,58 @@ BALANCE = ("show_balance", {})
 DECEMBER = ("show_expenses", {"scope": "shared"})
 
 
+DUE = "Bruno deve a Anna: 7,20 EUR"
+SPENT = "Spese condivise · 01/12/2026 - 26/12/2026: 20,00 EUR"
+
+
+@pytest.fixture
+def ask(play, add):
+    """Ask for widgets, and return the captions Telegram showed and the plain messages."""
+
+    def _ask(reply, *asked, error=None):
+        add()
+        chat = FakeChat(ANNA)
+        chat.widget_error = error
+
+        async def scenario(bot):
+            await bot.on_message(written(chat, ANNA, "come siamo messi?"), None)
+
+        play(ScriptedModel(calls(*asked), reply), scenario)
+        return chat.widgets, chat.texts
+
+    return _ask
+
+
 @pytest.mark.parametrize(
     ("asked", "reply", "widgets", "messages"),
     [
         ([BALANCE], "Bruno deve 7,20.", ["Bruno deve 7,20."], []),
-        ([BALANCE], "", ["Bruno deve a Anna: 7,20 EUR"], []),
-        ([BALANCE], "x" * 1025, ["Bruno deve a Anna: 7,20 EUR"], ["x" * 1025]),
-        (
-            [BALANCE, DECEMBER],
-            "Ecco.",
-            ["Ecco.", "Spese condivise · 01/12/2026 - 26/12/2026: 20,00 EUR"],
-            [],
-        ),
+        ([BALANCE], "", [DUE], []),
+        ([BALANCE], "x" * 1025, [DUE], ["x" * 1025]),
+        ([BALANCE, DECEMBER], "Ecco.", ["Ecco.", SPENT], []),
     ],
 )
-@pytest.mark.parametrize("refused", [False, True])
-def test_widgets_and_answer(play, add, asked, reply, widgets, messages, refused):
-    """A refused widget leaves its caption, so the answer is never lost."""
-    add()
-    chat = FakeChat(ANNA)
-    chat.refuse_widgets = refused
+def test_answer_goes_under_the_first_widget(ask, asked, reply, widgets, messages):
+    assert ask(reply, *asked) == (widgets, messages)
 
-    async def scenario(bot):
-        await bot.on_message(written(chat, ANNA, "come siamo messi?"), None)
 
-    play(ScriptedModel(calls(*asked), reply), scenario)
-    expected = ([], widgets + messages) if refused else (widgets, messages)
-    assert (chat.widgets, chat.texts) == expected
+@pytest.mark.parametrize("error", [BadRequest("INPUT_MEDIA_WIDGET_TOO_LARGE"), TimedOut()])
+@pytest.mark.parametrize(
+    ("reply", "messages"),
+    [
+        ("Ecco.", [f"{DUE}\nEcco.", SPENT]),
+        ("", [DUE, SPENT]),
+        ("x" * 1025, [DUE, SPENT, "x" * 1025]),
+    ],
+)
+def test_refused_widget_never_loses_the_numbers(ask, reply, messages, error):
+    assert ask(reply, BALANCE, DECEMBER, error=error) == ([], messages)
 
 
 def test_card_is_sent_after_a_refused_widget(play, add):
     add()
     chat = FakeChat(ANNA)
-    chat.refuse_widgets = True
+    chat.widget_error = BadRequest("INPUT_MEDIA_WIDGET_TOO_LARGE")
     hobby = {"amount": 5, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
 
     async def scenario(bot):

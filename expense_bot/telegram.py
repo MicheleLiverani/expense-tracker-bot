@@ -25,6 +25,7 @@ from expense_bot.cards import render_card
 from expense_bot.config import Settings, Texts, load_texts
 from expense_bot.db import PERSONAL, SHARED, make_engine
 from expense_bot.tools import ChatContext
+from expense_bot.widgets import Widget
 
 logger = logging.getLogger(__name__)
 
@@ -186,11 +187,11 @@ class Bot:
                 shutil.rmtree(report.parent)
         reply = turn.reply or ""
         for widget in turn.widgets:
-            caption = widget["caption"]
             # The answer goes under the first widget, if it fits there.
-            if 0 < len(reply) <= MessageLimit.CAPTION_LENGTH:
-                caption, reply = reply, ""
-            await self._send_widget(chat, widget["html"], caption)
+            answer = ""
+            if len(reply) <= MessageLimit.CAPTION_LENGTH:
+                answer, reply = reply, ""
+            await self._send_widget(chat, widget, answer)
         for part in batched(reply, MessageLimit.MAX_TEXT_LENGTH):
             await chat.send_message("".join(part))
         for card in turn.cards:
@@ -203,15 +204,18 @@ class Bot:
                 text, reply_markup=InlineKeyboardMarkup([buttons])
             )
 
-    async def _send_widget(self, chat: Chat, html: str, caption: str) -> None:
-        """Send a widget, or only its caption if Telegram refuses it."""
-        arguments = {"chat_id": chat.id, "html": html, "caption": caption}
+    async def _send_widget(self, chat: Chat, widget: Widget, answer: str) -> None:
+        """Send a widget with the answer under it, or only their texts if Telegram refuses it."""
+        caption = answer or widget["caption"]
+        arguments = {"chat_id": chat.id, "html": widget["html"], "caption": caption}
         try:
             # The library has no method for widgets yet.
             await chat.get_bot().do_api_request("sendWidget", api_kwargs=arguments)
         except TelegramError:
+            # After a timeout the widget may have arrived. Saying it twice is better than never.
             logger.exception("The widget was not sent")
-            await chat.send_message(caption)
+            # The answer of the model may not say the number. The caption always does.
+            await chat.send_message("\n".join(filter(None, [widget["caption"], answer])))
 
 
 def main() -> None:

@@ -55,7 +55,7 @@ only choose rows and totals, and `_write_file` writes both.
 **Widgets.** The `show_*` tools answer with a Telegram widget, only in private chats: Telegram refuses
 widgets in groups. `widgets/__init__.py` chooses and formats every number, and the HTML files next to
 it only draw them. The HTML travels as the tool's artifact, which the model never sees. `_send_widget`
-calls `sendWidget` by name, because the library has no method for it, and sends the caption alone if
+calls `sendWidget` by name, because the library has no method for it, and sends the texts alone if
 Telegram refuses. A widget can have at most 4096 bytes compressed and 600 pixels of height, and
 Telegram silently drops HTML, CSS and JavaScript outside
 [its profile](https://core.telegram.org/bots/widgets).

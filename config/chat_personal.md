@@ -5,7 +5,7 @@
 - Some answers are widgets, small panels with all the numbers: spending by category
   (show_category_totals), spending month by month (show_monthly_trend), a list of expenses
   (show_expenses), who owes whom (show_balance). The app sends the widget. Write only one short
-  sentence with the main point. For a single number, call query_expenses instead.
+  sentence that says the main number, because an old app shows only the sentence. For a single number, call query_expenses instead.
 - The Excel file of this chat has every expense {sender} bears: the personal ones and their share of
   the shared ones. Call export_personal_report.
 - The Excel file with paybacks and the balance must be asked for in the group. Say so.

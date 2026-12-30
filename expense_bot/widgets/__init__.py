@@ -16,7 +16,7 @@ from html import escape
 from pathlib import Path
 from typing import Any, TypedDict
 
-from sqlalchemy import Engine, and_, or_, select
+from sqlalchemy import ColumnElement, Engine, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER, REFERENCE, Role, Settings, Texts
@@ -42,7 +42,8 @@ _MAX_LISTED = 60
 class Widget(TypedDict):
     """A widget to send. A plain dictionary, because the checkpointer stores it.
 
-    The caption says the main number. People see it alone when Telegram cannot show the widget.
+    The caption says the main number, for when there is no answer of the model to put there, or
+    when Telegram refuses the widget.
     """
 
     html: str
@@ -108,8 +109,8 @@ def build_category_totals(
         "rows": rows,
     }
     summary = (
-        f"{len(expenses)} expenses from {since} to {until}, {total:.2f} {settings.locale.currency}"
-        f" in total. {_list_amounts(categories)}"
+        f"{_describe_scope(owner, settings)} from {since} to {until}: {total:.2f}"
+        f" {settings.locale.currency} in total. {_list_amounts(categories)}"
     )
     return summary, _build_widget("categories", data, f"{title}: {_format_price(total, settings)}")
 
@@ -119,8 +120,8 @@ def build_monthly_trend(
 ) -> tuple[str, Widget | None]:
     """Show the total of each month up to the current one. Tapping one opens its categories.
 
-    It starts at the first month that has an expense. The average leaves the current month out,
-    because it is not finished.
+    Months before the very first expense are left out, and later months without expenses count as
+    zero. The average leaves the current month out, because it is not finished.
 
     Parameters
     ----------
@@ -147,13 +148,15 @@ def build_monthly_trend(
         expenses = _load_expenses(session, owner, since, today)
         if not expenses:
             return f"No expenses from {since} to {today}. No widget was sent.", None
+        oldest = session.scalars(select(func.min(Expense.occurred_on)).where(_is_of(owner))).one()
         by_month: dict[date, list[Expense]] = {
-            _go_back(today, back): [] for back in reversed(range(months))
+            month: []
+            for month in (_go_back(today, back) for back in reversed(range(months)))
+            if month >= oldest.replace(day=1)
         }
         for expense in expenses:
             by_month[expense.occurred_on.replace(day=1)].append(expense)
-        first = min(month for month, found in by_month.items() if found)
-        totals = {month: _sum(found) for month, found in by_month.items() if month >= first}
+        totals = {month: _sum(found) for month, found in by_month.items()}
         categories = {
             month: _add_up(_group(by_month[month], lambda expense: expense.subcategory.category))
             for month in totals
@@ -164,9 +167,10 @@ def build_monthly_trend(
     highest = max(totals, key=lambda month: totals[month])
     title = _name_scope(owner, settings, texts)
     data = _build_trend_data(totals, categories, average, highest, title, settings, texts)
-    period = f"{_name_month(first, texts)} - {_name_month(today, texts)}"
+    period = f"{_name_month(min(totals), texts)} - {_name_month(today, texts)}"
     caption = f"{title} · {period}: {_format_price(sum(totals.values(), Decimal(0)), settings)}"
-    summary = "Total per month, the last one not finished: " + "; ".join(
+    scope = _describe_scope(owner, settings)
+    summary = f"{scope}, total per month, the last one not finished: " + "; ".join(
         f"{month:%Y-%m} {total:.2f}" for month, total in totals.items()
     )
     if average is not None:
@@ -218,29 +222,33 @@ def build_expense_list(
         ]
 
     total = _sum(expenses)
-    paid = [
-        (name, _sum(expense for expense in expenses if expense.person == role))
-        for name, role in zip(settings.people.names, (REFERENCE, OTHER), strict=True)
-    ]
-    # Personal expenses are all paid by their owner, so there is nothing to filter.
-    totals = [(texts.widget_everyone, total), *(paid if owner is None else [])]
-    filters = [[name, _format_price(amount, settings)] for name, amount in totals]
-    scope = label or _name_scope(owner, settings, texts)
-    title = f"{scope} · {_name_period(since, until, settings, texts)}"
+    groups = [(texts.widget_everyone, expenses)]
+    if owner is None:  # personal expenses are all paid by their owner
+        groups += [
+            (name, [expense for expense in expenses if expense.person == role])
+            for name, role in zip(settings.people.names, (REFERENCE, OTHER), strict=True)
+        ]
+    parts = [_name_scope(owner, settings, texts), label]
+    title = " · ".join(filter(None, [*parts, _name_period(since, until, settings, texts)]))
     caption = f"{title}: {_format_price(total, settings)}"
 
     def build(shown: int) -> Widget:
-        cut = shown < len(expenses)
-        note = texts.widget_newest.format(shown=shown, count=len(expenses)) if cut else ""
-        data = {"title": title, "filters": filters, "note": note, "rows": rows[:shown]}
+        kept = {expense.id for expense in expenses[:shown]}
+        filters = []
+        for name, group in groups:
+            count = sum(expense.id in kept for expense in group)
+            cut = count < len(group)
+            note = texts.widget_newest.format(shown=count, count=len(group)) if cut else ""
+            filters.append([name, _format_price(_sum(group), settings), note])
+        data = {"title": title, "filters": filters, "rows": rows[:shown]}
         return _build_widget("expenses", data, caption)
 
     shown = len(rows)
     while not _fits(widget := build(shown)) and shown > 1:
         shown = shown * 4 // 5
-    summary = f"{len(expenses)} expenses from {since} to {until}, {total:.2f} in total"
-    if owner is None:
-        summary += "".join(f"; {name} paid {amount:.2f}" for name, amount in paid)
+    scope = _describe_scope(owner, settings) + (f", only {label}" if label else "")
+    summary = f"{scope}, from {since} to {until}: {len(expenses)}, {total:.2f} in total"
+    summary += "".join(f"; {name} paid {_sum(group):.2f}" for name, group in groups[1:])
     return f"{summary}. In {settings.locale.currency}.", widget
 
 
@@ -306,9 +314,7 @@ def _load_expenses(
     query = (
         select(Expense)
         .where(Expense.occurred_on.between(since, until))
-        .where(
-            and_(Expense.is_personal, Expense.person == owner) if owner else ~Expense.is_personal
-        )
+        .where(_is_of(owner))
         .order_by(Expense.occurred_on.desc(), Expense.created_at.desc(), Expense.id.desc())
     )
     if label is not None:
@@ -318,6 +324,13 @@ def _load_expenses(
             .where(or_(Category.name == label, Subcategory.name == label))
         )
     return session.scalars(query).all()
+
+
+def _is_of(owner: Role | None) -> ColumnElement[bool]:
+    """Select the personal expenses of a person, or the shared ones."""
+    if owner is None:
+        return ~Expense.is_personal
+    return and_(Expense.is_personal, Expense.person == owner)
 
 
 def _group(
@@ -483,6 +496,14 @@ def _name_scope(owner: Role | None, settings: Settings, texts: Texts) -> str:
         return texts.widget_shared
     person = settings.people.reference if owner == REFERENCE else settings.people.other
     return texts.widget_personal.format(person=person.name)
+
+
+def _describe_scope(owner: Role | None, settings: Settings) -> str:
+    """Tell the model whose expenses these are."""
+    if owner is None:
+        return "Shared expenses"
+    person = settings.people.reference if owner == REFERENCE else settings.people.other
+    return f"Personal expenses of {person.name}"
 
 
 def _name_month(day: date, texts: Texts) -> str:

@@ -74,7 +74,7 @@ def test_personal_expenses_of_one_person(show, add, owner, total):
     data, _ = show(build_category_totals, owner, *DECEMBER)
     assert f"{data['total']} EUR" == total
     data, _ = show(build_expense_list, owner, *DECEMBER)
-    assert data["filters"] == [["Tutte", total]]
+    assert data["filters"] == [["Tutte", total, ""]]
 
 
 def test_smallest_categories_are_added_up(show, add, engine):
@@ -112,6 +112,17 @@ def test_trend(show, add):
     assert [label for label, _ in data["grid"]] == ["0", "50", "100"]
 
 
+def test_trend_counts_empty_months_after_the_first_expense_ever(show, add):
+    for month in (1, 10, 11):
+        add("100.00", occurred_on=date(2026, month, 5))
+    add("99.00", occurred_on=date(2025, 1, 5), share_factor=Decimal(1))  # personal
+    data, _ = show(build_monthly_trend, None, TODAY, 6)
+    assert [month[1] for month in data["months"]] == ["lug", "ago", "set", "ott", "nov", "dic"]
+    assert data["average"][0] == "media 40,00"
+    data, _ = show(build_monthly_trend, None, TODAY, 12)
+    assert (len(data["months"]), data["average"][0]) == (12, "media 27,27")
+
+
 def test_trend_crosses_the_year(show, add):
     add(occurred_on=date(2026, 11, 5))
     data, _ = show(build_monthly_trend, None, date(2027, 1, 31), 3)
@@ -138,11 +149,25 @@ def test_expense_list(show, add):
         ["1 dic", "🛒 Primo", "Anna · Supermercato", "10,00", 1],
     ]
     assert data["filters"] == [
-        ["Tutte", "30,00 EUR"],
-        ["Anna", "10,00 EUR"],
-        ["Bruno", "20,00 EUR"],
+        ["Tutte", "30,00 EUR", ""],
+        ["Anna", "10,00 EUR", ""],
+        ["Bruno", "20,00 EUR", ""],
     ]
-    assert data["note"] == ""
+
+
+def test_list_of_one_category_says_whose_expenses_they_are(engine, settings, texts, add):
+    add()
+    add("30.00", share_factor=Decimal(1))
+    for owner, scope, told in (
+        (None, "Spese condivise", "Shared expenses"),
+        (REFERENCE, "Spese personali di Anna", "Personal expenses of Anna"),
+    ):
+        summary, widget = build_expense_list(
+            engine, settings, texts, owner, *DECEMBER, "Supermercato"
+        )
+        assert widget is not None
+        assert widget["caption"].startswith(f"{scope} · Supermercato · dicembre 2026: ")
+        assert summary.startswith(f"{told}, only Supermercato")
 
 
 def test_expense_list_over_two_years_shows_the_year(show, add):
@@ -159,8 +184,24 @@ def test_long_list_fits_and_says_what_is_missing(show, add):
     data, _ = show(build_expense_list, None, *DECEMBER)
     shown = len(data["rows"])
     assert 5 < shown < 80
-    assert data["note"] == f"Nell&#x27;elenco: le {shown} più recenti di 80"
-    assert data["filters"][0][1] == "1.600,00 EUR"
+    assert data["filters"] == [
+        ["Tutte", "1.600,00 EUR", f"Mostrate {shown} spese su 80, dalle più recenti"],
+        ["Anna", "1.600,00 EUR", f"Mostrate {shown} spese su 80, dalle più recenti"],
+        ["Bruno", "0,00 EUR", ""],
+    ]
+
+
+def test_cut_list_explains_a_filter_without_rows(show, add):
+    add("500.00", person=OTHER, occurred_on=date(2026, 12, 1))
+    for _ in range(70):
+        add()
+    data, _ = show(build_expense_list, None, *DECEMBER)
+    assert not any(row[4] == 2 for row in data["rows"])
+    assert data["filters"][2] == [
+        "Bruno",
+        "500,00 EUR",
+        "Mostrate 0 spese su 1, dalle più recenti",
+    ]
 
 
 def test_balance_adds_up(show, add, pay_back):
