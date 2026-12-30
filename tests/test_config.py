@@ -104,6 +104,7 @@ def test_blank_secret_is_refused(env, name, blank):
     [
         {"TIMEZONE": "Mars/Base"},
         {"MODEL": "openrouter:"},
+        {"MODEL": "vendor/model:free"},  # a name of OpenRouter, without the provider
         {"HISTORY_MESSAGES": "0"},
         {"MODEL_TEMPERATURE": "-1"},
         {"OTHER_PERSON_ID": "1"},

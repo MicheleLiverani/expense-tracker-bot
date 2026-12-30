@@ -41,6 +41,13 @@ def test_writes_and_tricks_refused(settings, engine, add, sql):
     assert count(engine) == 1
 
 
+def test_database_cannot_be_copied(settings, engine, tmp_path):
+    """SQLite allows this even on a read-only connection."""
+    copy = tmp_path / "copy.db"
+    assert run_query(settings, f"VACUUM INTO '{copy}'").startswith("Error")
+    assert not copy.exists()
+
+
 def test_row_cap(env, add):
     for _ in range(3):
         add()

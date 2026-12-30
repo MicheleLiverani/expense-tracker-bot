@@ -76,6 +76,12 @@ def test_wrong_password_refused(client):
     assert client.get("/admin/expense/list", follow_redirects=False).is_redirect
 
 
+def test_logout_ends_the_session(logged_in):
+    assert logged_in.get("/admin/expense/list", follow_redirects=False).is_success
+    logged_in.get("/admin/logout")
+    assert logged_in.get("/admin/expense/list", follow_redirects=False).is_redirect
+
+
 def test_session_cookie_is_protected(client):
     cookie = login(client).headers["set-cookie"].lower()
     assert "httponly" in cookie

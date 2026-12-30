@@ -14,6 +14,7 @@ TODAY = date(2026, 12, 26)
 GROUP = ChatContext(-100, "shared", "Anna", TODAY)
 ANNA = ChatContext(1, "personal", "Anna", TODAY)
 BRUNO = ChatContext(2, "personal", "Bruno", TODAY)
+PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
 
 
 class ScriptedModel(BaseChatModel):

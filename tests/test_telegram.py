@@ -22,10 +22,9 @@ from expense_bot.telegram import (
     main,
     message_filter,
 )
-from tests.fakes import ScriptedModel, calls, query, refused, shared
+from tests.fakes import PERSONAL_ARGS, ScriptedModel, calls, query, refused, shared
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
-PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
 CONTEXT = SimpleNamespace(application=SimpleNamespace(create_task=asyncio.create_task))
 
 

@@ -16,9 +16,17 @@ from expense_bot.config import Settings
 from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
 from expense_bot.middleware import ModelFailure, build_prompt, check_prompts
 from expense_bot.tools import WRITE_TOOLS_BY_KIND, is_allowed
-from tests.fakes import ANNA, GROUP, ScriptedModel, answered, calls, query, refused, shared
-
-PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
+from tests.fakes import (
+    ANNA,
+    GROUP,
+    PERSONAL_ARGS,
+    ScriptedModel,
+    answered,
+    calls,
+    query,
+    refused,
+    shared,
+)
 
 
 @pytest.fixture
