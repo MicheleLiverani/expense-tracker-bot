@@ -52,9 +52,9 @@ def stop_after_decision(state: AgentState, runtime: Runtime) -> dict[str, Any] |
         if not isinstance(message, ToolMessage):
             break
         results.append(message)
-    cancelled = any(map(is_cancelled, results))
+    closed = any(is_cancelled(m) or m.content == INTERRUPTED for m in results)
     all_saved = all(m.name in WRITE_TOOLS and m.status == "success" for m in results)
-    return {"jump_to": "end"} if results and (cancelled or all_saved) else None
+    return {"jump_to": "end"} if results and (closed or all_saved) else None
 
 
 @wrap_model_call
@@ -157,7 +157,7 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         ToolErrorMiddleware(_explain_error),
         validate,
         HumanInTheLoopMiddleware(
-            {name: {"allowed_decisions": ["approve", "reject"]} for name in WRITE_TOOLS},
+            {name: {"allowed_decisions": ["approve", "reject", "respond"]} for name in WRITE_TOOLS},
             interrupt_mode="per_call",
         ),
     ]

@@ -14,7 +14,7 @@ from sqlalchemy import Engine
 
 from expense_bot.config import Settings, Texts
 from expense_bot.db import SHARED
-from expense_bot.middleware import CANCELLED, build_middleware, is_cancelled
+from expense_bot.middleware import CANCELLED, INTERRUPTED, build_middleware, is_cancelled
 from expense_bot.tools import ChatContext, build_tools
 
 Outcome = Literal["saved", "cancelled", "failed"]
@@ -103,6 +103,7 @@ class Conversation:
     ) -> None:
         self._saver = saver
         self._error = texts.error
+        self._uncertain: set[str] = set()  # open cards that may already be saved
         self._chat_ids = (
             settings.telegram.group_id,
             settings.people.reference.id,
@@ -185,6 +186,8 @@ class Conversation:
         try:
             messages = await self._resume(ctx, [card], approve)
         except Exception as error:
+            if approve:
+                self._uncertain.add(card_id)
             # The card may be decided even if the model failed afterwards.
             state = await self._get_state(ctx.chat_id)
             outcome = _find_outcome(state.values["messages"], card.call_id)
@@ -210,11 +213,19 @@ class Conversation:
 
     async def _resume(self, ctx: ChatContext, cards: list[Card], approve: bool) -> list[AnyMessage]:
         """Continue after the same decision on each card."""
-        decision = {"type": "approve"} if approve else {"type": "reject", "message": CANCELLED}
         if not approve:
             ctx = replace(ctx, cancelled=frozenset(card.call_id for card in cards))
-        step = Command(resume={card.id: decision for card in cards})
+        step = Command(resume={card.id: self._build_decision(card, approve) for card in cards})
         return await self._run(ctx, step, "sync")
+
+    def _build_decision(self, card: Card, approve: bool) -> dict[str, str]:
+        """Write a decision for LangChain. The model reads the message of a refusal."""
+        if approve:
+            return {"type": "approve"}
+        # A rejection would tell the model that the person cancelled it.
+        if card.id in self._uncertain:
+            return {"type": "respond", "message": INTERRUPTED}
+        return {"type": "reject", "message": CANCELLED}
 
     async def _run(
         self, ctx: ChatContext, step: Any, durability: Literal["sync", "exit"]

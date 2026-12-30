@@ -119,7 +119,8 @@ class Bot:
             await chat.send_message(self._texts.too_long.format(max=limit))
             return
         for card in await self._conversation.cancel_open_cards(ctx):
-            self._marks[card.id] = self._texts.cancelled
+            # A card with an unknown outcome is still open, but it may be saved: keep its mark.
+            self._marks.setdefault(card.id, self._texts.cancelled)
             # Take the Telegram message that shows the card. After a restart there is none.
             if sent := self._card_messages.pop(card.id, None):
                 # Mark it as cancelled, which also removes its buttons. If Telegram refuses the
@@ -146,7 +147,7 @@ class Bot:
             with suppress(TelegramError):
                 await query.answer(mark)
             with suppress(TelegramError):
-                await _mark_card(query, mark)
+                await query.edit_message_text(_add_mark(query, mark))
             return
         try:
             result = await self._conversation.decide_card(ctx, card_id, approve=action == SAVE)
@@ -177,7 +178,11 @@ class Bot:
             await self._send_turn(chat, ctx, turn)
         except Exception:
             logger.exception("The answer after a decision failed")
-            text = self._texts.error if outcome == "failed" else self._texts.partial
+            if outcome == "failed":
+                text = self._texts.error
+            else:
+                template = self._texts.missing_cards if turn.cards else self._texts.partial
+                text = template.format(card=_add_mark(query, mark))
             await self._send_surely(chat, text, context)
 
     async def on_error(self, update: object, context: Any) -> None:
@@ -213,13 +218,14 @@ class Bot:
         mark: str,
         context: ContextTypes.DEFAULT_TYPE,
     ) -> None:
-        """Mark a decided card, or send the mark as a message when that fails."""
+        """Mark a decided card, or send a marked copy of it when that fails."""
         self._card_messages.pop(card_id, None)
         self._marks[card_id] = mark
+        text = _add_mark(query, mark)
         try:
-            await _mark_card(query, mark)
+            await query.edit_message_text(text)  # also removes the buttons
         except TelegramError:
-            await self._send_surely(chat, mark, context)
+            await self._send_surely(chat, text, context)
 
     async def _send_surely(self, chat: Chat, text: str, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Send a text that matters more than a duplicate, trying again in the background."""
@@ -250,10 +256,10 @@ class Bot:
             )
 
 
-async def _mark_card(query: CallbackQuery, mark: str) -> None:
-    """Add the outcome to the text of a card, which also removes its buttons."""
+def _add_mark(query: CallbackQuery, mark: str) -> str:
+    """Return the text of the tapped card and its outcome. Telegram leaves out old cards."""
     text = getattr(query.message, "text", None)
-    await query.edit_message_text(f"{text}\n\n{mark}" if text else mark)
+    return f"{text}\n\n{mark}" if text else mark
 
 
 async def _send_later(chat: Chat, text: str) -> None:

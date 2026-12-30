@@ -295,6 +295,24 @@ def test_saved_even_if_the_model_fails_afterwards(talk, amounts):
     assert amounts() == [20]
 
 
+def test_model_is_not_told_that_a_lost_save_was_cancelled(talk, amounts, lose_results):
+    model = ScriptedModel(calls(query(), shared()), "Controllo.")
+
+    async def scenario(chat):
+        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
+        with lose_results(chat), pytest.raises(OSError, match="disk full"):
+            await chat.decide_card(GROUP, card.id, approve=True)
+        assert await chat.cancel_open_cards(GROUP) == [card]
+        assert len(model.seen) == 1  # closing the card needs no answer
+        await chat.answer_message(GROUP, "l'hai salvata?")
+
+    talk(model, scenario)
+    assert amounts() == [20]
+    _, result = [m.content for m in model.seen[1] if m.type == "tool"]
+    assert "Check with query_expenses" in result
+    assert "Nothing was saved" not in result
+
+
 @pytest.mark.parametrize("one_by_one", [True, False])
 def test_cancel_works_after_the_category_changed(talk, engine, one_by_one):
     model = ScriptedModel(calls(shared()), "ciao")

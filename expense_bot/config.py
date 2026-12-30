@@ -225,6 +225,7 @@ class Texts(BaseModel):
     already_decided: str
     unknown_outcome: str
     partial: str
+    missing_cards: str
     error: str
     too_long: str
     shared_report_name: str

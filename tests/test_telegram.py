@@ -25,11 +25,11 @@ class FakeChat:
         self.id = chat_id
         self.sent = []
         self.files = []
-        self.failures = []  # raised by the next messages, one each
+        self.failures = []  # raised by the next messages, one each. None lets one pass
 
     async def send_message(self, text, **options):
-        if self.failures:
-            raise self.failures.pop(0)
+        if self.failures and (failure := self.failures.pop(0)):
+            raise failure
         message = SimpleNamespace(text=text, date=NOW, buttons=options.pop("reply_markup", None))
         message.options = options
 
@@ -207,7 +207,7 @@ def test_saved_card_is_marked_when_the_model_fails_afterwards(play, saved, texts
 
     play(ScriptedModel(calls(shared(), query()), ConnectionError("down")), scenario)
     assert group.texts[0].endswith("✅ Salvata")
-    assert group.texts[1] == texts.partial
+    assert group.texts[1] == texts.partial.format(card=group.texts[0])
     assert saved() == 1
 
 
@@ -232,7 +232,26 @@ def test_answer_lost_after_a_save_never_says_to_try_again(play, saved, texts):
         await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
 
     play(ScriptedModel(calls(shared(), query()), "Siete in pari."), scenario)
-    assert group.texts[1:] == [texts.partial]
+    assert group.texts[1:] == [texts.partial.format(card=group.texts[0])]
+    assert saved() == 1
+
+
+def test_new_cards_lost_after_a_save_are_reported(play, saved, texts):
+    """The message must name the saved card, because it comes below one still to decide."""
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "tre spese"), None)
+        group.failures = [None, TimedOut()]
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+
+    first = calls(shared(20), shared(30, payer="Carla"))
+    play(ScriptedModel(first, calls(shared(30), shared(40))), scenario)
+    done, waiting, message = group.sent
+    assert "30,00 EUR" in waiting.text
+    assert waiting.buttons
+    assert message.text == texts.missing_cards.format(card=done.text)
+    assert "20,00 EUR" in message.text
     assert saved() == 1
 
 
@@ -253,7 +272,8 @@ def test_outcome_arrives_later_when_telegram_is_unreachable(play, saved, no_wait
         await bot.on_tap(first, CONTEXT)
         assert len(group.sent) == 1
         await asyncio.sleep(0.05)
-        assert group.texts[1:] == ["✅ Salvata"]
+        (late,) = group.texts[1:]
+        assert late == f"{group.texts[0]}\n\n✅ Salvata"  # it can come below another card
         assert group.sent[0].buttons
         await bot.on_tap(second, CONTEXT)
         second.callback_query.answer.assert_awaited_once_with("✅ Salvata")
@@ -285,6 +305,31 @@ def test_unknown_outcome_asks_to_check(play, saved, texts, monkeypatch, caplog):
     assert card.buttons is None
     assert saved() == 0
     assert "disk full" in caplog.text
+
+
+def test_unknown_outcome_does_not_become_cancelled(play, saved, texts, lose_results):
+    """The next message closes the card, but the expense is in the database."""
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
+        first, second = (tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
+        with lose_results(bot._conversation):
+            await bot.on_tap(first, CONTEXT)
+        await bot.on_message(written(group, ANNA, "ultime spese?"), None)
+        await bot.on_tap(second, CONTEXT)
+        second.callback_query.answer.assert_awaited_once_with(texts.unknown_outcome)
+
+    play(ScriptedModel(calls(shared()), "Eccole."), scenario)
+    assert group.texts[0].endswith(texts.unknown_outcome)
+    assert saved() == 1
+
+
+def test_advice_to_check_covers_paybacks(texts):
+    for text in (texts.unknown_outcome, texts.already_decided):
+        assert "spese" in text
+        assert "rimborsi" in text
+        assert len(text) <= 200  # Telegram's limit for the answer to a tap
 
 
 def test_failed_cancel_can_be_repeated(play, saved, monkeypatch):
