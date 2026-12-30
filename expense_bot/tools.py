@@ -46,8 +46,10 @@ Amount = Annotated[
 Subcat = Annotated[str, Field(description="Exact name from the list of subcategories")]
 Payer = Annotated[str, Field(description="Name of the person who paid")]
 Day = Annotated[date, Field(description="YYYY-MM-DD")]
-Since = Annotated[Day | None, Field(description="First day. Default: the 1st")]
-Until = Annotated[Day | None, Field(description="Last day. Default: today")]
+Since = Annotated[
+    Day | None, Field(description="First day, included. Default: the 1st of the month of until")
+]
+Until = Annotated[Day | None, Field(description="Last day, included. Default: today")]
 Description = Annotated[str, Field(max_length=200, description="Shop or short label")]
 
 
@@ -85,16 +87,24 @@ def is_allowed(tool_name: str, kind: Kind) -> bool:
     return tool_name in READ_TOOLS_BY_KIND[kind] | WRITE_TOOLS_BY_KIND[kind]
 
 
+def _choose_period(today: date, since: date | None, until: date | None) -> tuple[date, date]:
+    """Fill in the days the model left out, and refuse a period that ends before it starts."""
+    last = until or today
+    first = since or last.replace(day=1)
+    if first > last:
+        raise InvalidCallError(f"The period starts on {first}, after its last day, {last}")
+    return first, last
+
+
 def _export_report(
     build: Callable[[date, date], Path | None], today: date, since: date | None, until: date | None
 ) -> tuple[str, str | None]:
     """Build a report, and return what to tell the model and the file to send, if any."""
-    last = until or today
-    first = since or last.replace(day=1)
+    first, last = _choose_period(today, since, until)
     path = build(first, last)
     if path is None:
-        return f"Nothing to report from {first} to {last}. No file was sent.", None
-    return f"The file from {first} to {last} is being sent.", str(path)
+        return f"Nothing to report from {first} to {last}, both included. No file was sent.", None
+    return f"The file from {first} to {last}, both included, is being sent.", str(path)
 
 
 def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTool]:
