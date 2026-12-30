@@ -1,5 +1,4 @@
 import asyncio
-import socket
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -10,99 +9,29 @@ from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
 from telegram.error import BadRequest, Conflict, NetworkError, TimedOut
 
-from expense_bot.config import Settings
-from expense_bot.db import Expense
-from expense_bot.middleware import ModelFailure
-from expense_bot.telegram import (
-    Bot,
+from expense_bot.agent.middleware import ModelFailure
+from expense_bot.chat.bot import (
     _format_reset,
-    build_request,
     create_chat_context,
     message_filter,
 )
-from tests.fakes import ScriptedModel, calls, query, refused, shared
+from expense_bot.config import Settings
+from expense_bot.db import Expense
+from tests.fakes import (
+    CONTEXT,
+    NOW,
+    PERSONAL_ARGS,
+    FakeChat,
+    ScriptedModel,
+    calls,
+    query,
+    refused,
+    shared,
+    tapped,
+    written,
+)
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
-CONTEXT = SimpleNamespace(application=SimpleNamespace(create_task=asyncio.create_task))
-
-
-class FakeChat:
-    """Stands in for a Telegram chat and records what people would see."""
-
-    def __init__(self, chat_id):
-        self.id = chat_id
-        self.sent = []
-        self.files = []
-        self.failures = []  # raised by the next messages, one each. None lets one pass
-        self.actions = []
-
-    async def send_message(self, text, **options):
-        if self.failures and (failure := self.failures.pop(0)):
-            raise failure
-        message = SimpleNamespace(text=text, date=NOW, buttons=options.pop("reply_markup", None))
-        message.options = options
-
-        async def edit_text(text, reply_markup=None):
-            message.text, message.buttons = text, reply_markup
-
-        async def edit_reply_markup(reply_markup=None):
-            message.buttons = reply_markup
-
-        message.edit_text = edit_text
-        message.edit_reply_markup = edit_reply_markup
-        self.sent.append(message)
-        return message
-
-    async def send_action(self, action):
-        self.actions.append(action)
-        raise TimedOut  # must be ignored
-
-    async def send_document(self, document, filename):
-        self.files.append((filename, document.read(2)))
-
-    @property
-    def texts(self):
-        return [message.text for message in self.sent]
-
-
-NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
-
-
-def written(chat, user, text, date=NOW):
-    return SimpleNamespace(
-        effective_chat=chat,
-        effective_user=SimpleNamespace(id=user),
-        effective_message=SimpleNamespace(text=text, date=date),
-        callback_query=None,
-    )
-
-
-def tapped(chat, user, message, button):
-    data = message.buttons.inline_keyboard[0][button].callback_data
-    # Telegram sends the card as it was when the button was tapped.
-    shown = SimpleNamespace(text=message.text)
-    query = SimpleNamespace(data=data, message=shown, answer=AsyncMock())
-    query.edit_message_text = message.edit_text
-    query.edit_message_reply_markup = message.edit_reply_markup
-    return SimpleNamespace(
-        effective_chat=chat,
-        effective_user=SimpleNamespace(id=user),
-        effective_message=message,
-        callback_query=query,
-    )
-
-
-@pytest.fixture
-def play(talk, engine, settings, texts):
-    """Run an async scenario against a Bot."""
-
-    def _play(model, scenario, settings=settings):
-        async def with_bot(chat):
-            return await scenario(Bot(engine, settings, texts, chat))
-
-        return talk(model, with_bot, settings)
-
-    return _play
 
 
 @pytest.fixture
@@ -157,7 +86,7 @@ def test_refusal_is_logged_with_ids(play, caplog):
         await bot.on_message(written(FakeChat(-200), ANNA, "ciao"), None)
         await bot.on_message(written(FakeChat(GROUP), ANNA, "ciao"), None)
 
-    with caplog.at_level("INFO", logger="expense_bot.telegram"):
+    with caplog.at_level("INFO", logger="expense_bot.chat.bot"):
         play(ScriptedModel("eccomi"), scenario)
     assert caplog.messages == ["Refused user 1 in chat -200"]
 
@@ -199,7 +128,7 @@ def test_tap_updates_card(play, saved, user, button, mark, count):
     assert saved() == count
 
 
-def test_failed_save_updates_card(play, refuse_inserts):
+def test_failed_save_updates_card(play, refuse_inserts, caplog):
     group = FakeChat(GROUP)
 
     async def scenario(bot):
@@ -209,18 +138,21 @@ def test_failed_save_updates_card(play, refuse_inserts):
     play(ScriptedModel(calls(shared()), "Riprova più tardi."), scenario)
     assert group.texts[0].endswith("⚠️ Non salvata")
     assert group.texts[1] == "Riprova più tardi."
+    assert "refused by test" in caplog.text
+    assert "Eurospin" not in caplog.text
 
 
-def test_saved_card_is_marked_when_the_model_fails_afterwards(play, saved, texts):
+@pytest.mark.parametrize("answer", ["", ConnectionError("down")])
+def test_empty_answer_after_a_save_is_not_silent(play, saved, texts, answer):
     group = FakeChat(GROUP)
 
     async def scenario(bot):
         await bot.on_message(written(group, ANNA, "20, e quanto dobbiamo?"), None)
-        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), None)
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
 
-    play(ScriptedModel(calls(shared(), query()), ConnectionError("down")), scenario)
+    play(ScriptedModel(calls(shared(), query()), answer), scenario)
     assert group.texts[0].endswith("✅ Salvata")
-    assert group.texts[1] == texts.partial.format(card=group.texts[0])
+    assert group.texts[1:] == [texts.partial.format(card=group.texts[0])]
     assert saved() == 1
 
 
@@ -270,7 +202,7 @@ def test_new_cards_lost_after_a_save_are_reported(play, saved, texts):
 
 @pytest.fixture
 def no_wait(monkeypatch):
-    monkeypatch.setattr("expense_bot.telegram.RESEND_DELAYS", (0, 0))
+    monkeypatch.setattr("expense_bot.chat.bot.RESEND_DELAYS", (0, 0))
 
 
 def test_outcome_arrives_later_when_telegram_is_unreachable(play, saved, no_wait):
@@ -307,7 +239,7 @@ def test_unknown_outcome_asks_to_check(play, saved, texts, monkeypatch, caplog):
         first, second = (tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
         with monkeypatch.context() as patch:
             broken = AsyncMock(side_effect=OSError("disk full"))
-            patch.setattr(bot._conversation, "decide_card", broken)
+            patch.setattr(bot, "_decide_card", broken)
             await bot.on_tap(first, CONTEXT)
         await bot.on_tap(second, CONTEXT)
         second.callback_query.answer.assert_awaited_once_with(texts.unknown_outcome)
@@ -327,15 +259,21 @@ def test_unknown_outcome_does_not_become_cancelled(play, saved, texts, lose_resu
     async def scenario(bot):
         await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
         first, second = (tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
-        with lose_results(bot._conversation):
+        with lose_results(bot):
             await bot.on_tap(first, CONTEXT)
         await bot.on_message(written(group, ANNA, "ultime spese?"), None)
+        assert group.texts[0].endswith(texts.unknown_outcome)
         await bot.on_tap(second, CONTEXT)
         second.callback_query.answer.assert_awaited_once_with(texts.unknown_outcome)
 
-    play(ScriptedModel(calls(shared()), "Eccole."), scenario)
+    model = ScriptedModel(calls(query(), shared()), "Eccole.")
+    play(model, scenario)
     assert group.texts[0].endswith(texts.unknown_outcome)
     assert saved() == 1
+    assert len(model.seen) == 2  # closing the card needs no answer
+    _, result = [m.content for m in model.seen[1] if m.type == "tool"]
+    assert "Check with query_expenses" in result
+    assert "Nothing was saved" not in result
 
 
 def test_advice_to_check_covers_paybacks(texts):
@@ -353,7 +291,7 @@ def test_failed_cancel_can_be_repeated(play, saved, monkeypatch):
         first, second = (tapped(group, ANNA, group.sent[0], 1) for _ in range(2))
         with monkeypatch.context() as patch, pytest.raises(OSError, match="disk full"):
             broken = AsyncMock(side_effect=OSError("disk full"))
-            patch.setattr(bot._conversation, "decide_card", broken)
+            patch.setattr(bot, "_decide_card", broken)
             await bot.on_tap(first, CONTEXT)
         await bot.on_tap(second, CONTEXT)
 
@@ -454,17 +392,17 @@ def test_card_decided_before_a_restart(play, saved, texts):
     assert saved() == 1
 
 
-def test_too_long_message(play):
+def test_too_long_message(play, env):
     model = ScriptedModel("ok")
     chat = FakeChat(ANNA)
 
     async def scenario(bot):
-        await bot.on_message(written(chat, ANNA, "x" * 1001), None)
+        await bot.on_message(written(chat, ANNA, "x" * 6), None)
         assert model.seen == []
-        await bot.on_message(written(chat, ANNA, "x" * 1000), None)
+        await bot.on_message(written(chat, ANNA, "x" * 5), None)
 
-    play(model, scenario)
-    assert chat.texts == ["Messaggio troppo lungo (massimo 1000 caratteri).", "ok"]
+    play(model, scenario, Settings.from_env(env | {"MAX_MESSAGE_CHARS": "5"}))
+    assert chat.texts == ["Messaggio troppo lungo (massimo 5 caratteri).", "ok"]
 
 
 def test_model_error_replies(play, texts):
@@ -497,24 +435,91 @@ def fail(play, model, caplog):
             await bot.on_error(update, SimpleNamespace(error=error, **vars(CONTEXT)))
 
     play(model, scenario)
-    return chat.texts, [r for r in caplog.records if r.name == "expense_bot.telegram"]
+    return chat.texts, [r for r in caplog.records if r.name == "expense_bot.chat.bot"]
 
 
-@pytest.mark.parametrize(
-    ("code", "text", "level"),
-    [
-        (402, "model_credit", "ERROR"),
-        (403, "model_refused", "ERROR"),
-        (401, "model_setup", "ERROR"),
-        (429, "model_busy", "WARNING"),
-    ],
-)
-def test_known_failure_has_its_text_and_one_line(play, provider, texts, caplog, code, text, level):
-    model, _ = provider(*[refused(code)] * 3)
-    sent, (line,) = fail(play, model, caplog)
-    assert sent == [getattr(texts, text)]
-    assert (line.levelname, line.exc_info) == (level, None)
-    assert f"{code} (chat personal)" in line.getMessage()
+def test_model_knows_why_the_last_message_failed(play, texts, caplog):
+    chat = FakeChat(ANNA)
+    model = ScriptedModel(ModelFailure("slow", "detail"), "Il modello era lento.")
+
+    async def scenario(bot):
+        update = written(chat, ANNA, "ciao")
+        with pytest.raises(ModelFailure) as caught:
+            await bot.on_message(update, CONTEXT)
+        await bot.on_error(update, SimpleNamespace(error=caught.value, **vars(CONTEXT)))
+        await bot.on_message(written(chat, ANNA, "perché?"), CONTEXT)
+
+    play(model, scenario)
+    assert [m.content for m in model.seen[1][1:]] == ["ciao", texts.model_slow, "perché?"]
+
+
+def test_an_old_failure_does_not_follow_a_later_save(play, texts):
+    """The model would think that the save failed."""
+    group = FakeChat(GROUP)
+    model = ScriptedModel(calls(shared()), "prego")
+
+    async def scenario(bot):
+        update = written(group, ANNA, "Eurospin 20")
+        await bot.on_message(update, CONTEXT)
+        # The card arrived, but the confirmation of Telegram did not.
+        await bot.on_error(update, SimpleNamespace(error=TimedOut(), **vars(CONTEXT)))
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+        await bot.on_message(written(group, ANNA, "grazie"), CONTEXT)
+
+    play(model, scenario)
+    assert group.texts[1] == texts.error
+    assert [m.type for m in model.seen[1][1:]] == ["human", "ai", "tool", "human"]
+
+
+def test_model_knows_that_the_answer_after_a_save_was_lost(play, texts):
+    group = FakeChat(GROUP)
+    model = ScriptedModel(calls(shared(), query()), ConnectionError("down"), "Siete in pari.")
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "20, e quanto dobbiamo?"), CONTEXT)
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+        await bot.on_message(written(group, ANNA, "quindi?"), CONTEXT)
+
+    play(model, scenario)
+    told, asked = model.seen[2][-2:]
+    # Without the card, so that the model does not learn to write "Salvata" by itself.
+    assert (told.type, told.content) == ("ai", texts.partial.format(card="").strip())
+    assert asked.content == "Anna: quindi?"
+
+
+def test_a_save_does_not_hide_that_another_card_never_arrived(play, texts):
+    group = FakeChat(GROUP)
+    group.failures = [None, TimedOut()]
+    model = ScriptedModel(calls(shared(), shared(30)), "Riproviamo.")
+
+    async def scenario(bot):
+        update = written(group, ANNA, "Eurospin 20 e 30")
+        with pytest.raises(TimedOut) as caught:
+            await bot.on_message(update, CONTEXT)
+        await bot.on_error(update, SimpleNamespace(error=caught.value, **vars(CONTEXT)))
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+        await bot.on_message(written(group, ANNA, "e l'altra?"), CONTEXT)
+
+    play(model, scenario)
+    assert model.seen[1][-2].content == texts.error
+
+
+def test_model_knows_that_a_card_never_arrived(play, texts):
+    """Without the text, it would see only a proposal that the person cancelled."""
+    chat = FakeChat(ANNA)
+    chat.failures = [TimedOut()]
+    model = ScriptedModel(calls(("add_personal_expense", PERSONAL_ARGS)), "Riproviamo.")
+
+    async def scenario(bot):
+        update = written(chat, ANNA, "libro 20")
+        with pytest.raises(TimedOut) as caught:
+            await bot.on_message(update, CONTEXT)
+        await bot.on_error(update, SimpleNamespace(error=caught.value, **vars(CONTEXT)))
+        await bot.on_message(written(chat, ANNA, "perché?"), CONTEXT)
+
+    play(model, scenario)
+    assert [m.type for m in model.seen[1][1:]] == ["human", "ai", "tool", "ai", "human"]
+    assert model.seen[1][-2].content == texts.error
 
 
 @pytest.mark.parametrize("reason", ["slow", "too_long"])
@@ -545,13 +550,6 @@ def test_limit_says_when_it_ends(play, provider, caplog):
 )
 def test_end_of_a_limit_names_the_day_only_when_it_is_another(settings, reset, text):
     assert _format_reset(settings, reset, now=NOW) == text
-
-
-def test_unexpected_failure_keeps_its_traceback(play, texts, caplog):
-    sent, (line,) = fail(play, ScriptedModel(RuntimeError("surprise")), caplog)
-    assert sent == [texts.error]
-    assert line.levelname == "ERROR"
-    assert line.exc_info
 
 
 def test_failure_message_arrives_later(play, texts, no_wait):
@@ -587,7 +585,7 @@ def test_failure_while_waiting_for_messages(play, caplog, error, level, has_trac
 
 
 def test_typing_is_shown_until_the_answer(play, monkeypatch):
-    monkeypatch.setattr("expense_bot.telegram.TYPING_SECONDS", 0.02)
+    monkeypatch.setattr("expense_bot.chat.bot.TYPING_SECONDS", 0.02)
     chat = FakeChat(ANNA)
 
     async def slow():
@@ -605,27 +603,6 @@ def test_typing_is_shown_until_the_answer(play, monkeypatch):
     assert chat.texts == ["eccomi"]
 
 
-def test_connection_is_tried_again():
-    """The server starts listening only after the first attempt was refused."""
-
-    async def answer(_, writer):
-        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-        await writer.drain()
-        writer.close()
-
-    async def run():
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        async with build_request() as request:
-            sending = asyncio.create_task(request.do_request(f"http://127.0.0.1:{port}", "GET"))
-            await asyncio.sleep(0.2)
-            async with await asyncio.start_server(answer, "127.0.0.1", port):
-                assert await sending == (200, b"ok")
-
-    asyncio.run(run())
-
-
 def test_long_reply_split_without_parse_mode(play):
     reply = "".join(str(i % 10) for i in range(5000))
     chat = FakeChat(ANNA)
@@ -639,23 +616,6 @@ def test_long_reply_split_without_parse_mode(play):
     assert all("parse_mode" not in message.options for message in chat.sent)
 
 
-def test_report_sent_and_file_removed(play, add, tmp_path, monkeypatch):
-    add()
-    folder = tmp_path / "report"
-    folder.mkdir()
-    monkeypatch.setattr("expense_bot.report.mkdtemp", lambda: str(folder))
-    chat = FakeChat(ANNA)
-    period = {"since": "2026-12-01", "until": "2026-12-31"}
-
-    async def scenario(bot):
-        await bot.on_message(written(chat, ANNA, "excel"), None)
-
-    play(ScriptedModel(calls(("export_personal_report", period)), "Ecco."), scenario)
-    assert chat.files == [("mie_spese_2026-12-01_2026-12-31.xlsx", b"PK")]
-    assert chat.texts == ["Ecco."]
-    assert not folder.exists()
-
-
 def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
     add(occurred_on=date(2026, 11, 5))
     add()
@@ -663,7 +623,7 @@ def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
     for folder in folders:
         folder.mkdir()
     unused = iter(folders)
-    monkeypatch.setattr("expense_bot.report.mkdtemp", lambda: str(next(unused)))
+    monkeypatch.setattr("expense_bot.reports.excel.mkdtemp", lambda: str(next(unused)))
     chat = FakeChat(ANNA)
     november = ("export_personal_report", {"since": "2026-11-01", "until": "2026-11-30"})
     december = ("export_personal_report", {"since": "2026-12-01", "until": "2026-12-31"})
@@ -673,11 +633,44 @@ def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
 
     # One after the other, so that both are in different steps of the same turn.
     play(ScriptedModel(calls(november), calls(december), "Ecco."), scenario)
-    assert [name for name, _ in chat.files] == [
-        "mie_spese_2026-11-01_2026-11-30.xlsx",
-        "mie_spese_2026-12-01_2026-12-31.xlsx",
+    assert chat.files == [
+        ("mie_spese_2026-11-01_2026-11-30.xlsx", b"PK"),
+        ("mie_spese_2026-12-01_2026-12-31.xlsx", b"PK"),
     ]
+    assert chat.texts == ["Ecco."]
     assert not any(folder.exists() for folder in folders)
+
+
+def test_report_is_removed_even_if_it_cannot_be_sent(play, add, tmp_path, monkeypatch):
+    add()
+    folder = tmp_path / "report"
+    folder.mkdir()
+    monkeypatch.setattr("expense_bot.reports.excel.mkdtemp", lambda: str(folder))
+    chat = FakeChat(ANNA)
+    chat.send_document = AsyncMock(side_effect=TimedOut())
+
+    async def scenario(bot):
+        with pytest.raises(TimedOut):
+            await bot.on_message(written(chat, ANNA, "excel"), None)
+
+    play(ScriptedModel(calls(("export_personal_report", {})), "Ecco."), scenario)
+    assert not folder.exists()
+
+
+def test_file_sent_before_the_tap_counts_as_an_answer(play, add):
+    """The model may have nothing to add once the card is saved."""
+    add()
+    group = FakeChat(GROUP)
+    model = ScriptedModel(calls(shared(), ("export_shared_report", {})), "")
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20, e l'excel"), CONTEXT)
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+
+    play(model, scenario)
+    assert len(group.files) == 1
+    (card,) = group.texts
+    assert card.endswith("✅ Salvata")
 
 
 def test_dates_follow_when_the_message_was_sent(play, add):
@@ -704,13 +697,3 @@ def test_only_new_text_messages_are_handled():
     assert message_filter.check_update(Update(1, message=message(text="ciao")))
     assert not message_filter.check_update(Update(1, edited_message=message(text="ciao")))
     assert not message_filter.check_update(Update(1, message=message(caption="foto")))
-
-
-def test_message_limit_is_configurable(play, env):
-    chat = FakeChat(ANNA)
-
-    async def scenario(bot):
-        await bot.on_message(written(chat, ANNA, "x" * 6), None)
-
-    play(ScriptedModel(), scenario, Settings.from_env(env | {"MAX_MESSAGE_CHARS": "5"}))
-    assert chat.texts == ["Messaggio troppo lungo (massimo 5 caratteri)."]

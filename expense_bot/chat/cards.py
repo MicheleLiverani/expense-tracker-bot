@@ -2,11 +2,12 @@
 
 from datetime import date
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from expense_bot.agent import Card
+from expense_bot.agent.tools import ChatContext
 from expense_bot.config import PersonSettings, Settings, Texts
 from expense_bot.db import (
     PERSONAL,
@@ -16,11 +17,10 @@ from expense_bot.db import (
     split_amount,
     to_money,
 )
-from expense_bot.tools import ChatContext
 
 
 def render_card(
-    engine: Engine, settings: Settings, texts: Texts, ctx: ChatContext, card: Card
+    engine: Engine, settings: Settings, texts: Texts, ctx: ChatContext, call: dict[str, Any]
 ) -> str:
     """Describe a write that waits for approval.
 
@@ -34,21 +34,21 @@ def render_card(
         Gives the labels.
     ctx : ChatContext
         The chat the card is for.
-    card : Card
-        The write.
+    call : dict[str, Any]
+        The write, with the name of its tool and the checked arguments that will be saved.
 
     Returns
     -------
     str
         Plain text, one fact per line.
     """
-    args = card.args
+    args = call["args"]
     amount = to_money(args["amount"])
     price = f"{_format_money(settings, amount)} {settings.locale.currency}"
     day = date.fromisoformat(args["occurred_on"]).strftime(settings.locale.date_format)
     people = settings.people.both
     with Session(engine) as session:
-        if card.tool == "add_settlement":
+        if call["name"] == "add_settlement":
             payer, payee = people if people[0].name == args["payer"] else reversed(people)
             line = texts.settlement_line.format(
                 payer=_format_name(payer), payee=_format_name(payee)

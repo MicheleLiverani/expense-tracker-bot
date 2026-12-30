@@ -2,9 +2,9 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from expense_bot.agent.queries import describe_schema, run_query
 from expense_bot.config import Settings
 from expense_bot.db import Expense
-from expense_bot.queries import describe_schema, run_query
 
 
 def count(engine):
@@ -39,6 +39,13 @@ def test_writes_and_tricks_refused(settings, engine, add, sql):
     result = run_query(settings, sql.format(conversations=settings.app.conversations_db))
     assert result.startswith("Error")
     assert count(engine) == 1
+
+
+def test_database_cannot_be_copied(settings, engine, tmp_path):
+    """SQLite allows this even on a read-only connection."""
+    copy = tmp_path / "copy.db"
+    assert run_query(settings, f"VACUUM INTO '{copy}'").startswith("Error")
+    assert not copy.exists()
 
 
 def test_row_cap(env, add):

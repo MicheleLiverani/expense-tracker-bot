@@ -54,13 +54,6 @@ def test_database_of_an_older_version_is_refused(engine, settings):
         init_db(engine, settings)
 
 
-def test_no_income_or_fallback_in_seed(session):
-    names = set(session.scalars(select(Category.name))) | set(
-        session.scalars(select(Subcategory.name))
-    )
-    assert not names & {"Entrate (Lorde)", "Stipendio Base", "Spese Non Categorizzate"}
-
-
 def test_database_uses_wal(engine):
     with engine.connect() as connection:
         assert connection.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"

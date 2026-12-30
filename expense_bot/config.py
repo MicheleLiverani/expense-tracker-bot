@@ -108,9 +108,13 @@ class PeopleSettings(_Group):
 
 
 class ModelSettings(_Group):
-    """The language model and its limits. Its API key is read by the provider package."""
+    """The language model and its limits.
+
+    Without an API key, the package of the provider reads its own variable, if it has one.
+    """
 
     name: str = Field(alias="MODEL")
+    api_key: SecretStr | None = Field(None, alias="MODEL_API_KEY")
     base_url: str | None = Field(None, alias="MODEL_BASE_URL")
     temperature: float = Field(0, alias="MODEL_TEMPERATURE", ge=0, le=2)
     timeout_seconds: PositiveInt = Field(60, alias="MODEL_TIMEOUT_SECONDS")
@@ -234,6 +238,7 @@ class Texts(BaseModel):
     model_refused: str
     model_setup: str
     model_too_long: str
+    model_empty: str
     too_long: str
     shared_report_name: str
     shared_report_headers: list[str] = Field(min_length=12, max_length=12)

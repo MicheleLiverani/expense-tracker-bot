@@ -1,0 +1,76 @@
+import asyncio
+import logging
+import shutil
+import socket
+from unittest.mock import AsyncMock
+
+import pytest
+from telegram.ext import Application
+
+from expense_bot.chat.bot import message_filter
+from expense_bot.main import build_request, main
+from tests.conftest import CONFIG_DIR
+
+
+@pytest.fixture
+def real_env(env, monkeypatch):
+    for name, value in (env | {"MODEL_API_KEY": "key"}).items():
+        monkeypatch.setenv(name, value)
+
+
+def test_main_starts_and_stops_the_bot(real_env, engine, monkeypatch):
+    """Only the connection to Telegram is missing."""
+    libraries = [logging.getLogger(name) for name in ("httpx", "httpcore")]
+    for library in libraries:
+        monkeypatch.setattr(library, "level", logging.DEBUG)
+    compact = AsyncMock()
+    monkeypatch.setattr("expense_bot.main.compact_storage", compact)
+    handled = []
+
+    def run(application, allowed_updates):
+        async def start_and_stop():
+            await application.post_init(application)
+            handled.extend(handler.callback.__name__ for handler in application.handlers[0])
+            assert application.handlers[0][0].filters is message_filter
+            handled.extend(callback.__name__ for callback in application.error_handlers)
+            await application.post_shutdown(application)
+
+        asyncio.run(start_and_stop())
+        assert allowed_updates == ["message", "callback_query"]
+
+    monkeypatch.setattr(Application, "run_polling", run)
+    main()
+    assert handled == ["on_message", "on_tap", "on_error"]
+    compact.assert_awaited_once()
+    # Their lower levels can log the token of the bot.
+    assert [library.level for library in libraries] == [logging.WARNING] * 2
+
+
+def test_main_stops_at_once_if_a_prompt_is_broken(real_env, engine, monkeypatch, tmp_path):
+    shutil.copytree(CONFIG_DIR, tmp_path / "config")
+    (tmp_path / "config" / "prompt.md").write_text("{typo}")
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(Application, "run_polling", lambda *_, **__: None)
+    with pytest.raises(SystemExit, match=r"prompt\.md"):
+        main()
+
+
+def test_connection_is_tried_again():
+    """The server starts listening only after the first attempt was refused."""
+
+    async def answer(_, writer):
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        await writer.drain()
+        writer.close()
+
+    async def run():
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        async with build_request() as request:
+            sending = asyncio.create_task(request.do_request(f"http://127.0.0.1:{port}", "GET"))
+            await asyncio.sleep(0.2)
+            async with await asyncio.start_server(answer, "127.0.0.1", port):
+                assert await sending == (200, b"ok")
+
+    asyncio.run(run())

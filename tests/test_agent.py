@@ -3,22 +3,48 @@ import re
 import shutil
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
+from unittest.mock import Mock
 
 import httpx
 import pytest
+from langchain_core.exceptions import (
+    ModelAPIError,
+    ModelAuthenticationError,
+    ModelConnectionError,
+    ModelNotFoundError,
+    ModelPermissionDeniedError,
+    ModelRateLimitError,
+    ModelTimeoutError,
+)
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from expense_bot.agent import Conversation, build_model
+from expense_bot.agent.agent import (
+    build_agent,
+    build_model,
+    build_thread,
+    compact_storage,
+    run_agent,
+)
+from expense_bot.agent.middleware import build_prompt, check_prompts
+from expense_bot.agent.tools import WRITE_TOOLS_BY_KIND, is_allowed
 from expense_bot.config import Settings
 from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
-from expense_bot.middleware import ModelFailure, build_prompt, check_prompts
-from expense_bot.tools import WRITE_TOOLS_BY_KIND, is_allowed
-from tests.fakes import ANNA, GROUP, ScriptedModel, answered, calls, query, refused, shared
-
-PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
+from tests.fakes import (
+    ANNA,
+    GROUP,
+    PERSONAL_ARGS,
+    ScriptedModel,
+    answered,
+    calls,
+    query,
+    read,
+    refused,
+    shared,
+)
 
 
 @pytest.fixture
@@ -28,23 +54,6 @@ def amounts(engine):
             return [int(a) for a in session.scalars(select(Expense.amount).order_by(Expense.id))]
 
     return _amounts
-
-
-def test_card_then_save(talk, amounts):
-    model = ScriptedModel(calls(shared()))
-
-    async def scenario(chat):
-        turn = await chat.answer_message(GROUP, "Eurospin 20")
-        (card,) = turn.cards
-        assert (card.tool, card.args["amount"]) == ("add_shared_expense", 20)
-        assert (turn.reply, turn.reports, amounts()) == (None, [], [])
-        outcome, after = await chat.decide_card(GROUP, card.id, approve=True)
-        assert (outcome, after.reply, after.cards) == ("saved", None, [])
-        assert await chat.get_open_cards(GROUP) == []
-
-    talk(model, scenario)
-    assert amounts() == [20]
-    assert len(model.seen) == 1
 
 
 @pytest.mark.parametrize(
@@ -59,42 +68,74 @@ def test_card_then_save(talk, amounts):
         (ANNA, ("add_personal_expense", PERSONAL_ARGS), Expense),
     ],
 )
-def test_every_write_tool_saves_after_approval(talk, engine, ctx, call, table):
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(ctx, "prova")).cards
-        assert card.tool == call[0]
-        outcome, _ = await chat.decide_card(ctx, card.id, approve=True)
-        assert outcome == "saved"
+def test_every_write_tool_saves_only_after_approval(talk, engine, ctx, call, table):
+    model = ScriptedModel(calls(call))
 
-    talk(ScriptedModel(calls(call)), scenario)
-    with Session(engine) as session:
-        assert [int(row.amount) for row in session.scalars(select(table))] == [20]
+    def saved():
+        with Session(engine) as session:
+            return [int(row.amount) for row in session.scalars(select(table))]
+
+    async def scenario(phone):
+        (card,) = await phone.write(ctx, "prova")
+        assert saved() == []
+        assert await phone.tap(ctx, card) == []
+        assert card.text.endswith("✅ Salvata")
+
+    talk(model, scenario)
+    assert saved() == [20]
+    assert len(model.seen) == 1
 
 
 def test_cancel_is_silent(talk, amounts):
     model = ScriptedModel(calls(shared()), calls(shared(25)))
 
-    async def scenario(chat):
-        turn = await chat.answer_message(GROUP, "Eurospin 20")
-        outcome, after = await chat.decide_card(GROUP, turn.cards[0].id, approve=False)
-        assert (outcome, after.reply, after.cards) == ("cancelled", None, [])
+    async def scenario(phone):
+        (card,) = await phone.write(GROUP, "Eurospin 20")
+        assert await phone.tap(GROUP, card, 1) == []
+        assert card.text.endswith("❌ Annullata")
         assert len(model.seen) == 1
-        turn = await chat.answer_message(GROUP, "no, erano 25")
-        assert turn.cards[0].args["amount"] == 25
+        (card,) = await phone.write(GROUP, "no, erano 25")
+        assert "25,00 EUR" in card.text
 
     talk(model, scenario)
     assert amounts() == []
     assert any("Cancelled by the user" in str(m.content) for m in model.seen[1])
 
 
-def test_cancel_open_cancels_every_card(talk, amounts):
+def test_outcome_when_the_model_repeats_an_id(talk, texts, lose_results, engine):
+    """Some models start again from the same id at each answer."""
+
+    def propose(amount):
+        answer = calls(shared(amount))
+        answer.tool_calls[0]["id"] = "call_0"
+        return answer
+
+    async def scenario(phone):
+        await phone.write(GROUP, "Eurospin 20")
+        (card,) = await phone.write(GROUP, "no, 25")
+        await phone.tap(GROUP, card)
+        assert card.text.endswith(texts.saved)
+        (card,) = await phone.write(GROUP, "Coop 30")
+        with lose_results(phone.bot):
+            await phone.tap(GROUP, card)
+        assert card.text.endswith(texts.unknown_outcome)
+        (card,) = await phone.write(GROUP, "Lidl 40")
+        with engine.begin() as connection:
+            connection.exec_driver_sql("DROP TABLE expenses")
+        await phone.tap(GROUP, card)
+        assert card.text.endswith(texts.not_saved)
+
+    script = [propose(amount) for amount in (20, 25, 30, 40)]
+    talk(ScriptedModel(*script, "Non salvata."), scenario)
+
+
+def test_new_message_cancels_every_card(talk, amounts):
     model = ScriptedModel(calls(shared(1), shared(2), shared(3, subcategory="Pizza")), "ciao")
 
-    async def scenario(chat):
-        turn = await chat.answer_message(GROUP, "tre spese")
-        assert await chat.cancel_open_cards(GROUP) == turn.cards
-        assert await chat.cancel_open_cards(GROUP) == []
-        assert (await chat.answer_message(GROUP, "ciao")).reply == "ciao"
+    async def scenario(phone):
+        cards = await phone.write(GROUP, "tre spese")
+        assert read(await phone.write(GROUP, "ciao")) == ["ciao"]
+        assert [card.text.endswith("❌ Annullata") for card in cards] == [True, True]
 
     talk(model, scenario)
     assert amounts() == []
@@ -104,9 +145,9 @@ def test_cancel_open_cancels_every_card(talk, amounts):
 def test_invalid_subcategory_never_shows_card(talk):
     model = ScriptedModel(calls(shared(subcategory="Pizza")), calls(shared()))
 
-    async def scenario(chat):
-        turn = await chat.answer_message(GROUP, "Pizza 20")
-        assert [card.args["subcategory"] for card in turn.cards] == ["Supermercato"]
+    async def scenario(phone):
+        (card,) = await phone.write(GROUP, "Pizza 20")
+        assert "Supermercato" in card.text
 
     talk(model, scenario)
     assert "Unknown subcategory" in model.seen[1][-1].content
@@ -115,44 +156,47 @@ def test_invalid_subcategory_never_shows_card(talk):
 def test_two_expenses_two_cards(talk, amounts):
     model = ScriptedModel(calls(shared(50), shared(32)))
 
-    async def scenario(chat):
-        first, second = (await chat.answer_message(GROUP, "benzina e pizza")).cards
-        outcome, turn = await chat.decide_card(GROUP, second.id, approve=True)
-        assert (outcome, turn.cards) == ("saved", [])
-        assert await chat.get_open_cards(GROUP) == [first]
+    async def scenario(phone):
+        first, second = await phone.write(GROUP, "benzina e pizza")
+        assert await phone.tap(GROUP, second) == []
         assert amounts() == [32]
-        outcome, _ = await chat.decide_card(GROUP, first.id, approve=False)
-        assert outcome == "cancelled"
+        assert first.buttons
+        assert await phone.tap(GROUP, first, 1) == []
+        assert first.text.endswith("❌ Annullata")
 
     talk(model, scenario)
     assert amounts() == [32]
 
 
+def test_cards_follow_the_order_of_the_proposals(talk, monkeypatch):
+    """LangGraph gives the interrupts in no fixed order."""
+
+    async def shuffle(*args):
+        output = await run_agent(*args)
+        return replace(output, interrupts=output.interrupts[::-1])
+
+    async def scenario(phone):
+        for run in (run_agent, shuffle):
+            monkeypatch.setattr("expense_bot.chat.bot.run_agent", run)
+            cards = await phone.write(GROUP, "tre spese")
+            prices = [card.text.splitlines()[2].split(" EUR")[0] for card in cards]
+            assert prices == ["1,00", "2,00", "3,00"]
+
+    three = [calls(shared(1), shared(2), shared(3)) for _ in range(2)]
+    talk(ScriptedModel(*three), scenario)
+
+
 def test_save_plus_invalid_continues(talk, amounts):
     model = ScriptedModel(calls(shared(1), shared(2, payer="Carla")), calls(shared(2)))
 
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "due spese")).cards
-        outcome, turn = await chat.decide_card(GROUP, card.id, approve=True)
-        assert outcome == "saved"
-        assert [c.args["amount"] for c in turn.cards] == [2]
+    async def scenario(phone):
+        (card,) = await phone.write(GROUP, "due spese")
+        (new,) = await phone.tap(GROUP, card)
+        assert card.text.endswith("✅ Salvata")
+        assert "2,00 EUR" in new.text
 
     talk(model, scenario)
     assert amounts() == [1]
-
-
-def test_failed_save(talk, amounts, refuse_inserts, caplog):
-    model = ScriptedModel(calls(shared()), "Non sono riuscito a salvarla.")
-
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
-        outcome, turn = await chat.decide_card(GROUP, card.id, approve=True)
-        assert (outcome, turn.reply) == ("failed", "Non sono riuscito a salvarla.")
-
-    talk(model, scenario)
-    assert amounts() == []
-    assert "refused by test" in caplog.text
-    assert "Eurospin" not in caplog.text
 
 
 def test_crash_while_saving_is_a_failed_card(talk, amounts, monkeypatch):
@@ -161,39 +205,32 @@ def test_crash_while_saving_is_a_failed_card(talk, amounts, monkeypatch):
     def crash(*_):
         raise RuntimeError("crash")
 
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
-        monkeypatch.setattr("expense_bot.tools.find_by_name", crash)
-        outcome, turn = await chat.decide_card(GROUP, card.id, approve=True)
-        assert (outcome, turn.reply) == ("failed", "Non l'ho salvata.")
-        assert (await chat.answer_message(GROUP, "ciao")).reply == "ciao"
+    async def scenario(phone):
+        (card,) = await phone.write(GROUP, "Eurospin 20")
+        monkeypatch.setattr("expense_bot.agent.tools.find_by_name", crash)
+        assert read(await phone.tap(GROUP, card)) == ["Non l'ho salvata."]
+        assert card.text.endswith("⚠️ Non salvata")
+        assert read(await phone.write(GROUP, "ciao")) == ["ciao"]
 
     talk(model, scenario)
     assert amounts() == []
 
 
 @pytest.mark.parametrize(
-    ("ctx", "call"),
-    [
-        (GROUP, ("get_balance", {})),
-        (GROUP, ("query_expenses", {"sql": "SELECT '\ud800'"})),
-        (GROUP, shared(1e30)),
-        (ANNA, ("add_settlement", {"payer": "Anna", "amount": 5, "occurred_on": "2026-12-26"})),
-        (ANNA, ("no_such_tool", {})),
-    ],
+    "call",
+    [("get_balance", {}), ("query_expenses", {"sql": "SELECT '\ud800'"}), shared(1e30)],
 )
-def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
+def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, call):
     model = ScriptedModel(calls(call), "Non riesco.", "ciao")
 
     def crash(*_):
         raise RuntimeError("secret detail")
 
-    monkeypatch.setattr("expense_bot.tools.compute_balance", crash)
+    monkeypatch.setattr("expense_bot.agent.tools.compute_balance", crash)
 
-    async def scenario(chat):
-        turn = await chat.answer_message(ctx, "prova")
-        assert (turn.reply, turn.cards) == ("Non riesco.", [])
-        assert (await chat.answer_message(ctx, "ciao")).reply == "ciao"
+    async def scenario(phone):
+        assert read(await phone.write(GROUP, "prova")) == ["Non riesco."]
+        assert read(await phone.write(GROUP, "ciao")) == ["ciao"]
 
     talk(model, scenario)
     result = model.seen[1][-1]
@@ -211,8 +248,8 @@ def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
 def test_model_is_offered_the_tools_of_the_chat(talk, ctx, tools):
     model = ScriptedModel("ciao")
 
-    async def scenario(chat):
-        await chat.answer_message(ctx, "ciao")
+    async def scenario(phone):
+        await phone.write(ctx, "ciao")
 
     talk(model, scenario)
     assert model.offered == [{"get_balance", "query_expenses"} | tools]
@@ -224,14 +261,19 @@ def test_model_is_offered_the_tools_of_the_chat(talk, ctx, tools):
         (GROUP, ("add_personal_expense", PERSONAL_ARGS)),
         (ANNA, shared()),
         (ANNA, ("add_settlement", {"payer": "Anna", "amount": 5, "occurred_on": "2026-12-26"})),
+        (GROUP, ("export_personal_report", {})),
+        (ANNA, ("export_shared_report", {})),
+        (ANNA, ("no_such_tool", {})),
     ],
 )
-def test_tool_of_another_chat_never_shows_a_card(talk, ctx, call):
+def test_tool_of_another_chat_is_refused(talk, add, ctx, call):
     """A model can call a tool it was not offered."""
+    add()
     model = ScriptedModel(calls(call), "Non riesco.")
 
-    async def scenario(chat):
-        assert (await chat.answer_message(ctx, "prova")).cards == []
+    async def scenario(phone):
+        assert read(await phone.write(ctx, "prova")) == ["Non riesco."]
+        assert phone.chats[ctx.chat_id].files == []
 
     talk(model, scenario)
     assert "does not exist in this chat" in model.seen[1][-1].content
@@ -240,46 +282,47 @@ def test_tool_of_another_chat_never_shows_a_card(talk, ctx, call):
 def test_interrupted_tool_call_is_repaired(talk):
     model = ScriptedModel("uno", "due")
 
-    async def scenario(chat):
-        await chat.answer_message(GROUP, "a")
-        config = {"configurable": {"thread_id": str(GROUP.chat_id)}}
+    async def scenario(phone):
+        await phone.write(GROUP, "a")
         lost = {"messages": [calls(query(), query())]}
-        await chat._agent.aupdate_state(config, lost, as_node="model")
-        assert (await chat.answer_message(GROUP, "b")).reply == "due"
+        await phone.bot._agent.aupdate_state(build_thread(GROUP.chat_id), lost, as_node="model")
+        assert read(await phone.write(GROUP, "b")) == ["due"]
 
     talk(model, scenario)
     assert [m.type for m in model.seen[1][1:]] == ["human", "ai", "ai", "tool", "tool", "human"]
 
 
-def test_slow_model_times_out(talk, env):
+@pytest.fixture
+def one_second(env):
+    return Settings.from_env(env | {"MODEL_TIMEOUT_SECONDS": "1"})
+
+
+def test_slow_model_times_out(talk, texts, one_second, caplog):
     async def slow():
         await asyncio.sleep(30)
 
-    model = ScriptedModel(slow, "eccomi")
+    async def scenario(phone):
+        assert read(await phone.write(GROUP, "ciao")) == [texts.model_slow]
+        assert read(await phone.write(GROUP, "ci sei?")) == ["eccomi"]
 
-    async def scenario(chat):
-        with pytest.raises(ModelFailure, match="slow: no answer in 1 s"):
-            await chat.answer_message(GROUP, "ciao")
-        assert (await chat.answer_message(GROUP, "ci sei?")).reply == "eccomi"
-
-    talk(model, scenario, Settings.from_env(env | {"MODEL_TIMEOUT_SECONDS": "1"}))
+    talk(ScriptedModel(slow, "eccomi"), scenario, settings=one_second)
+    assert "Model slow: no answer in 1 s" in caplog.text
 
 
-def test_time_limit_covers_every_call_of_a_message(talk, env):
+def test_time_limit_covers_every_call_of_a_message(talk, texts, one_second):
     async def look():
         await asyncio.sleep(0.6)
         return calls(query())
 
-    async def scenario(chat):
-        with pytest.raises(ModelFailure, match="slow"):
-            await chat.answer_message(GROUP, "quanto?")
+    async def scenario(phone):
+        assert read(await phone.write(GROUP, "quanto?")) == [texts.model_slow]
 
     model = ScriptedModel(look, look, "fatto")
-    talk(model, scenario, Settings.from_env(env | {"MODEL_TIMEOUT_SECONDS": "1"}))
+    talk(model, scenario, settings=one_second)
     assert len(model.seen) == 2
 
 
-def test_a_tap_has_its_own_time_limit(talk, env):
+def test_a_tap_has_its_own_time_limit(talk, one_second):
     async def answer():
         await asyncio.sleep(0.6)
         return "fatto"
@@ -288,13 +331,11 @@ def test_a_tap_has_its_own_time_limit(talk, env):
         await asyncio.sleep(0.6)
         return calls(shared(), query())
 
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "20, e quanto dobbiamo?")).cards
-        _, turn = await chat.decide_card(GROUP, card.id, approve=True)
-        assert (turn.reply, turn.failure) == ("fatto", None)
+    async def scenario(phone):
+        (card,) = await phone.write(GROUP, "20, e quanto dobbiamo?")
+        assert read(await phone.tap(GROUP, card)) == ["fatto"]
 
-    settings = Settings.from_env(env | {"MODEL_TIMEOUT_SECONDS": "1"})
-    talk(ScriptedModel(propose, answer), scenario, settings)
+    talk(ScriptedModel(propose, answer), scenario, settings=one_second)
 
 
 BUSY = [
@@ -311,61 +352,95 @@ BUSY = [
 def test_busy_model_is_tried_again(talk, provider, failure):
     model, waiting = provider(failure, failure, answered("eccomi"))
 
-    async def scenario(chat):
-        assert (await chat.answer_message(GROUP, "ciao")).reply == "eccomi"
+    async def scenario(phone):
+        assert read(await phone.write(GROUP, "ciao")) == ["eccomi"]
 
     talk(model, scenario)
     assert waiting == []
 
 
-def test_busy_model_is_tried_three_times(talk, provider):
-    model, waiting = provider(*[refused(429)] * 4)
+@pytest.mark.parametrize(
+    ("response", "reason", "level", "attempts"),
+    [
+        (refused(429), "busy", "WARNING", 3),
+        (refused(402), "credit", "ERROR", 1),
+        (refused(402, {"limit_source": "openrouter_credits"}), "credit", "ERROR", 1),
+        (refused(402, status=200), "credit", "ERROR", 1),
+        (refused(403, {"limit_source": "openrouter_key_limit"}), "credit", "ERROR", 1),
+        (refused(403, {"reasons": ["violence"], "flagged_input": "x"}), "refused", "ERROR", 1),
+        (refused(403), "refused", "ERROR", 1),
+        (refused(401), "setup", "ERROR", 1),
+        (refused(404), "setup", "ERROR", 1),
+    ],
+)
+def test_known_failure(talk, provider, texts, caplog, response, reason, level, attempts):
+    """The person reads its text, and the log has one line without the words of the provider."""
+    model, waiting = provider(*[response] * 4)
 
-    async def scenario(chat):
-        with pytest.raises(ModelFailure, match="busy: 429"):
-            await chat.answer_message(GROUP, "ciao")
+    async def scenario(phone):
+        assert read(await phone.write(ANNA, "ciao")) == [getattr(texts, f"model_{reason}")]
 
     talk(model, scenario)
-    assert len(waiting) == 1
+    assert len(waiting) == 4 - attempts
+    (line,) = [record for record in caplog.records if record.name == "expense_bot.chat.bot"]
+    assert (line.levelname, line.exc_info) == (level, None)
+    assert line.getMessage().startswith(f"Model {reason}: ")
+    assert line.getMessage().endswith("(chat personal)")
+    assert "secret detail" not in caplog.text
+
+
+class OutOfCredit(ModelRateLimitError):
+    """What OpenAI raises when the credit is used up."""
+
+    status_code = 429
+    code = "insufficient_quota"
+
+
+class ServerDown(Exception):
+    """What the packages without the errors of LangChain raise."""
+
+    status_code = 503
 
 
 @pytest.mark.parametrize(
-    ("response", "reason"),
+    ("error", "reason", "attempts"),
     [
-        (refused(402), "credit"),
-        (refused(402, {"limit_source": "openrouter_credits"}), "credit"),
-        (refused(402, status=200), "credit"),
-        (refused(403, {"limit_source": "openrouter_key_limit"}), "credit"),
-        (refused(403, {"reasons": ["violence"], "flagged_input": "x"}), "refused"),
-        (refused(403), "refused"),
-        (refused(401), "setup"),
-        (refused(404), "setup"),
-        (refused(429, headers={"X-RateLimit-Reset": "1798704000000"}), "limit"),
+        (ServerDown, "busy", 3),
+        (ModelRateLimitError, "busy", 3),
+        (ModelAPIError, "busy", 3),
+        (ModelConnectionError, "busy", 3),
+        (ModelTimeoutError, "busy", 3),
+        (ModelAuthenticationError, "setup", 1),
+        (ModelNotFoundError, "setup", 1),
+        (ModelPermissionDeniedError, "refused", 1),
+        (OutOfCredit, "credit", 1),
     ],
 )
-def test_failure_that_lasts_is_not_tried_again(talk, provider, response, reason):
-    model, waiting = provider(response, answered("mai"))
+def test_known_failure_of_any_provider(talk, texts, caplog, monkeypatch, error, reason, attempts):
+    """Most of these are the errors of LangChain, which many packages raise."""
+    monkeypatch.setattr("expense_bot.agent.middleware.RETRY_DELAY_SECONDS", 0)
+    model = ScriptedModel(*[error("secret detail")] * 3)
 
-    async def scenario(chat):
-        with pytest.raises(ModelFailure) as caught:
-            await chat.answer_message(GROUP, "ciao")
-        assert caught.value.reason == reason
-        assert "secret detail" not in str(caught.value)
+    async def scenario(phone):
+        assert read(await phone.write(ANNA, "ciao")) == [getattr(texts, f"model_{reason}")]
 
     talk(model, scenario)
-    assert len(waiting) == 1
+    assert len(model.seen) == attempts
+    assert f"Model {reason}: " in caplog.text
+    assert "secret detail" not in caplog.text
 
 
-def test_unknown_failure_is_not_renamed(talk, provider):
+def test_unknown_failure_keeps_its_traceback(talk, provider, texts, caplog):
     model, waiting = provider(refused(400), answered("mai"))
 
-    async def scenario(chat):
-        with pytest.raises(Exception, match="secret detail") as caught:
-            await chat.answer_message(GROUP, "ciao")
-        assert not isinstance(caught.value, ModelFailure)
+    async def scenario(phone):
+        assert read(await phone.write(ANNA, "ciao")) == [texts.error]
 
     talk(model, scenario)
     assert len(waiting) == 1
+    (line,) = [record for record in caplog.records if record.name == "expense_bot.chat.bot"]
+    assert line.levelname == "ERROR"
+    assert line.exc_info
 
 
 def test_saved_card_is_closed_before_the_model_answers(talk, amounts, engine, settings, texts):
@@ -375,106 +450,60 @@ def test_saved_card_is_closed_before_the_model_answers(talk, amounts, engine, se
     async def answer():
         path = str(settings.app.conversations_db)
         async with AsyncSqliteSaver.from_conn_string(path) as saver:
-            other = Conversation(engine, settings, texts, ScriptedModel(), saver)
-            seen_by_restarted_bot.append(await other.get_open_cards(GROUP))
+            other = build_agent(engine, settings, texts, ScriptedModel(), saver)
+            state = await other.aget_state(build_thread(GROUP.chat_id))
+            seen_by_restarted_bot.append(state.interrupts)
         return "fatto"
 
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "20, e quanto dobbiamo?")).cards
-        outcome, turn = await chat.decide_card(GROUP, card.id, approve=True)
-        assert (outcome, turn.reply) == ("saved", "fatto")
+    async def scenario(phone):
+        (card,) = await phone.write(GROUP, "20, e quanto dobbiamo?")
+        assert read(await phone.tap(GROUP, card)) == ["fatto"]
 
     talk(ScriptedModel(calls(shared(), query()), answer), scenario)
-    assert seen_by_restarted_bot == [[]]
+    assert seen_by_restarted_bot == [()]
     assert amounts() == [20]
-
-
-def test_saved_even_if_the_model_fails_afterwards(talk, amounts):
-    model = ScriptedModel(calls(shared(), query()), ConnectionError("down"))
-
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "20, e quanto dobbiamo?")).cards
-        outcome, turn = await chat.decide_card(GROUP, card.id, approve=True)
-        assert (outcome, turn.reply, turn.cards) == ("saved", None, [])
-        assert isinstance(turn.failure, ConnectionError)
-
-    talk(model, scenario)
-    assert amounts() == [20]
-
-
-def test_model_is_not_told_that_a_lost_save_was_cancelled(talk, amounts, lose_results):
-    model = ScriptedModel(calls(query(), shared()), "Controllo.")
-
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
-        with lose_results(chat), pytest.raises(OSError, match="disk full"):
-            await chat.decide_card(GROUP, card.id, approve=True)
-        assert await chat.cancel_open_cards(GROUP) == [card]
-        assert len(model.seen) == 1  # closing the card needs no answer
-        await chat.answer_message(GROUP, "l'hai salvata?")
-
-    talk(model, scenario)
-    assert amounts() == [20]
-    _, result = [m.content for m in model.seen[1] if m.type == "tool"]
-    assert "Check with query_expenses" in result
-    assert "Nothing was saved" not in result
 
 
 @pytest.mark.parametrize("one_by_one", [True, False])
 def test_cancel_works_after_the_category_changed(talk, engine, one_by_one):
     model = ScriptedModel(calls(shared()), "ciao")
 
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
+    async def scenario(phone):
+        (card,) = await phone.write(GROUP, "Eurospin 20")
         with Session(engine) as session, session.begin():
             find_by_name(session, Subcategory, "Supermercato").name = "Spesa"
         if one_by_one:
-            outcome, _ = await chat.decide_card(GROUP, card.id, approve=False)
-            assert outcome == "cancelled"
-        else:
-            assert await chat.cancel_open_cards(GROUP) == [card]
-        assert await chat.get_open_cards(GROUP) == []
-        assert len(model.seen) == 1
-        assert (await chat.answer_message(GROUP, "ciao")).reply == "ciao"
+            await phone.tap(GROUP, card, 1)
+            assert len(model.seen) == 1
+        assert read(await phone.write(GROUP, "ciao")) == ["ciao"]
+        assert card.text.endswith("❌ Annullata")
 
     talk(model, scenario)
+    assert len(model.seen) == 2
 
 
-def test_decide_unknown_or_decided_card(talk, amounts):
-    model = ScriptedModel(calls(shared()))
-
-    async def scenario(chat):
-        assert await chat.decide_card(GROUP, "nope", approve=True) is None
-        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
-        assert await chat.decide_card(ANNA, card.id, approve=True) is None
-        await chat.decide_card(GROUP, card.id, approve=True)
-        assert await chat.decide_card(GROUP, card.id, approve=True) is None
-
-    talk(model, scenario)
-    assert amounts() == [20]
-
-
-def test_card_survives_restart(talk, amounts):
-    async def ask(chat):
-        return (await chat.answer_message(GROUP, "Eurospin 20")).cards
+def test_card_survives_restart(talk, amounts, settings):
+    async def ask(phone):
+        return await phone.write(GROUP, "Eurospin 20")
 
     (card,) = talk(ScriptedModel(calls(shared())), ask)
 
-    async def approve(chat):
-        await chat.compact_storage()
-        return await chat.decide_card(GROUP, card.id, approve=True)
+    async def approve(phone):
+        agent = phone.bot._agent
+        await compact_storage(agent, agent.checkpointer, settings)
+        await phone.tap(GROUP, card)
 
-    outcome, _ = talk(ScriptedModel(), approve)
-    assert outcome == "saved"
+    talk(ScriptedModel(), approve)
+    assert card.text.endswith("✅ Salvata")
     assert amounts() == [20]
 
 
 def test_history_trimmed(talk):
     model = ScriptedModel(*[f"risposta {i}" for i in range(12)])
 
-    async def scenario(chat):
+    async def scenario(phone):
         for i in range(12):
-            await chat.answer_message(GROUP, f"messaggio {i}")
+            await phone.write(GROUP, f"messaggio {i}")
 
     talk(model, scenario)
     system, first, *rest = model.seen[-1]
@@ -486,100 +515,98 @@ def test_history_trimmed(talk):
 def test_long_turn_not_cut(talk, env):
     model = ScriptedModel(calls(query()), calls(query()), calls(query()), "fatto")
 
-    async def scenario(chat):
-        assert (await chat.answer_message(GROUP, "quanto?")).reply == "fatto"
+    async def scenario(phone):
+        assert read(await phone.write(GROUP, "quanto?")) == ["fatto"]
 
-    talk(model, scenario, Settings.from_env(env | {"HISTORY_MESSAGES": "2"}))
+    talk(model, scenario, settings=Settings.from_env(env | {"HISTORY_MESSAGES": "2"}))
     messages = model.seen[-1]
     asked = [call["id"] for m in messages if m.type == "ai" for call in m.tool_calls]
     assert asked == [m.tool_call_id for m in messages if m.type == "tool"]
     assert len(asked) == 3
 
 
-def test_model_error_then_recovery(talk):
-    model = ScriptedModel(ConnectionError("down"), "eccomi")
+def test_a_failure_is_told_once_and_only_in_its_chat(talk, texts):
+    model = ScriptedModel(ConnectionError("down"), "uno", "due", "tre")
 
-    async def scenario(chat):
-        with pytest.raises(ConnectionError):
-            await chat.answer_message(GROUP, "ciao")
-        assert (await chat.answer_message(GROUP, "ci sei?")).reply == "eccomi"
+    async def scenario(phone):
+        for ctx in (GROUP, ANNA, GROUP, GROUP):
+            await phone.write(ctx, "ciao")
 
     talk(model, scenario)
+    told = [[m.content for m in seen].count(texts.error) for seen in model.seen]
+    assert told == [0, 0, 1, 1]
 
 
 BROKEN = {"name": "add_shared_expense", "args": '{"amount": 2', "id": "x", "error": None}
 
 
-@pytest.mark.parametrize("answer", [AIMessage(""), AIMessage("", invalid_tool_calls=[BROKEN])])
+@pytest.mark.parametrize(
+    "answer", [AIMessage(""), AIMessage(" \n"), AIMessage("", invalid_tool_calls=[BROKEN])]
+)
 def test_an_empty_answer_is_never_silent(talk, texts, answer):
-    async def scenario(chat):
-        assert (await chat.answer_message(GROUP, "Eurospin 20")).reply == texts.error
+    model = ScriptedModel(answer, "eccomi")
 
-    talk(ScriptedModel(answer), scenario)
+    async def scenario(phone):
+        assert read(await phone.write(GROUP, "Eurospin 20")) == [texts.model_empty]
+        await phone.write(GROUP, "perché?")
+
+    talk(model, scenario)
+    assert model.seen[1][-2].content == texts.model_empty
 
 
 def test_a_file_without_a_reply_is_not_an_error(talk, add):
     add()
-    period = {"since": "2026-12-01", "until": "2026-12-31"}
 
-    async def scenario(chat):
-        turn = await chat.answer_message(GROUP, "excel di dicembre")
-        assert (turn.reply, len(turn.reports)) == (None, 1)
+    async def scenario(phone):
+        assert await phone.write(GROUP, "excel di dicembre") == []
+        assert len(phone.chats[GROUP.chat_id].files) == 1
 
-    talk(ScriptedModel(calls(("export_shared_report", period)), ""), scenario)
+    talk(ScriptedModel(calls(("export_shared_report", {})), ""), scenario)
 
 
-def test_call_limit(talk, env):
-    model = ScriptedModel(*[calls(query()) for _ in range(5)], "ok")
+def test_call_limit(talk, texts, env, caplog):
+    model = ScriptedModel(calls(query()), calls(query()), "ok")
 
-    async def scenario(chat):
-        with pytest.raises(ModelFailure, match="too_long: more than 2 calls"):
-            await chat.answer_message(GROUP, "quanto?")
-        model.script[:] = ["ok"]
-        assert (await chat.answer_message(GROUP, "ciao")).reply == "ok"
+    async def scenario(phone):
+        assert read(await phone.write(GROUP, "quanto?")) == [texts.model_too_long]
+        assert read(await phone.write(GROUP, "ciao")) == ["ok"]
 
-    talk(model, scenario, Settings.from_env(env | {"MAX_MODEL_CALLS": "2"}))
-    assert len(model.seen) == 3
+    talk(model, scenario, settings=Settings.from_env(env | {"MAX_MODEL_CALLS": "2"}))
+    assert "too_long: more than 2 calls" in caplog.text
 
 
 def test_threads_are_separate_and_group_names_sender(talk):
     model = ScriptedModel("a", "b")
 
-    async def scenario(chat):
-        await chat.answer_message(ANNA, "segreto")
-        await chat.answer_message(GROUP, "ciao")
+    async def scenario(phone):
+        await phone.write(ANNA, "segreto")
+        await phone.write(GROUP, "ciao")
 
     talk(model, scenario)
     assert [m.content for m in model.seen[0][1:]] == ["segreto"]
     assert [m.content for m in model.seen[1][1:]] == ["Anna: ciao"]
 
 
-@pytest.mark.parametrize(
-    ("ctx", "name"), [(GROUP, "export_personal_report"), (ANNA, "export_shared_report")]
-)
-def test_report_of_another_chat_is_refused(talk, add, ctx, name):
+def test_report_is_sent_once(talk, add):
     add()
-    model = ScriptedModel(calls((name, {})), "Chiedilo nell'altra chat.")
+    model = ScriptedModel(calls(("export_shared_report", {})), "Ecco il file.", "prego")
 
-    async def scenario(chat):
-        turn = await chat.answer_message(ctx, "excel")
-        assert (turn.reply, turn.reports) == ("Chiedilo nell'altra chat.", [])
+    async def scenario(phone):
+        for text in ("excel di dicembre", "grazie"):
+            await phone.write(GROUP, text)
+        assert len(phone.chats[GROUP.chat_id].files) == 1
 
     talk(model, scenario)
-    assert "does not exist in this chat" in model.seen[-1][-1].content
 
 
-def test_report_is_returned_once(talk, add):
+def test_file_of_a_failed_request_is_not_sent_later(talk, add):
     add()
-    period = {"since": "2026-12-01", "until": "2026-12-31"}
-    model = ScriptedModel(calls(("export_shared_report", period)), "Ecco il file.", "prego")
+    model = ScriptedModel(calls(("export_shared_report", {})), ConnectionError("down"), "ciao")
 
-    async def scenario(chat):
-        turn = await chat.answer_message(GROUP, "excel di dicembre")
-        assert turn.reply == "Ecco il file."
-        (report,) = turn.reports
-        assert report.exists()
-        assert (await chat.answer_message(GROUP, "grazie")).reports == []
+    async def scenario(phone):
+        await phone.write(GROUP, "excel di dicembre")
+        assert read(await phone.write(GROUP, "ciao")) == ["ciao"]
+        assert phone.chats[GROUP.chat_id].files == []
 
     talk(model, scenario)
 
@@ -587,16 +614,16 @@ def test_report_is_returned_once(talk, add):
 def test_compact(talk, settings):
     model = ScriptedModel("uno", "due", calls(shared()), "tre")
 
-    async def scenario(chat):
-        await chat.answer_message(ANNA, "a")
-        await chat.answer_message(ANNA, "b")
-        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
-        await chat.compact_storage()
-        assert await chat.get_open_cards(GROUP) == [card]
-        await chat.answer_message(ANNA, "c")
+    async def compact(phone):
+        agent = phone.bot._agent
+        await compact_storage(agent, agent.checkpointer, settings)
 
-    async def compact(chat):
-        await chat.compact_storage()
+    async def scenario(phone):
+        await phone.write(ANNA, "a")
+        await phone.write(ANNA, "b")
+        await phone.write(GROUP, "Eurospin 20")
+        await compact(phone)
+        await phone.write(ANNA, "c")
 
     talk(model, scenario)
     assert [m.content for m in model.seen[-1][1:]] == ["a", "uno", "b", "due", "c"]
@@ -645,18 +672,35 @@ def test_prompt_uses_current_categories(talk, engine):
     with Session(engine) as session, session.begin():
         find_by_name(session, Subcategory, "Hobby").name = "Passatempi"
 
-    async def scenario(chat):
-        await chat.answer_message(ANNA, "ciao")
+    async def scenario(phone):
+        await phone.write(ANNA, "ciao")
 
     talk(model, scenario)
     assert "Passatempi" in model.seen[0][0].content
 
 
 def test_build_model(env, monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "key")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)  # a failure would print a real key
+    env |= {"MODEL_API_KEY": "secret-key"}
     model = build_model(Settings.from_env(env))
+    assert vars(model)["openrouter_api_key"].get_secret_value() == "secret-key"
     assert type(model).__name__ == "ChatOpenRouter"
     assert vars(model)["request_timeout"] == 60_000  # milliseconds
     assert vars(model)["temperature"] == 0
-    warmer = build_model(Settings.from_env(env | {"MODEL_TEMPERATURE": "0.5"}))
-    assert vars(warmer)["temperature"] == 0.5
+    changes = {"MODEL_TEMPERATURE": "0.5", "MODEL_BASE_URL": "https://example.com/v1"}
+    changed = vars(build_model(Settings.from_env(env | changes)))
+    assert changed["temperature"] == 0.5
+    assert "https://example.com/v1" in changed.values()
+
+
+def test_without_a_key_the_provider_package_reads_its_own_variable(env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "own-key")
+    model = build_model(Settings.from_env(env))
+    assert vars(model)["openrouter_api_key"].get_secret_value() == "own-key"
+
+
+def test_other_providers_count_the_timeout_in_seconds(env, monkeypatch):
+    build = Mock()
+    monkeypatch.setattr("expense_bot.agent.agent.init_chat_model", build)
+    build_model(Settings.from_env(env | {"MODEL": "anthropic:some-model"}))
+    build.assert_called_once_with("anthropic:some-model", timeout=60, temperature=0)

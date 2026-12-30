@@ -26,6 +26,12 @@ from langchain.agents.middleware import (
     wrap_tool_call,
 )
 from langchain.tools.tool_node import ToolCallRequest
+from langchain_core.exceptions import (
+    ModelAuthenticationError,
+    ModelError,
+    ModelNotFoundError,
+    ModelPermissionDeniedError,
+)
 from langchain_core.messages import AIMessage, AnyMessage, RemoveMessage, ToolMessage, trim_messages
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
@@ -33,17 +39,23 @@ from langgraph.types import Command
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from expense_bot.agent.queries import describe_schema
+from expense_bot.agent.tools import (
+    WRITE_TOOLS,
+    ChatContext,
+    InvalidCallError,
+    check_write,
+    is_allowed,
+)
 from expense_bot.config import Settings
 from expense_bot.db import PERSONAL, SHARED, Category
-from expense_bot.queries import describe_schema
-from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidCallError, check_write, is_allowed
 
 CANCELLED = "Cancelled by the user. Nothing was saved."
 INTERRUPTED = "Interrupted. Check with query_expenses whether it was saved."
 
 RETRY_DELAY_SECONDS = 1.0  # doubles at the second attempt
 
-Reason = Literal["slow", "busy", "limit", "credit", "refused", "setup", "too_long"]
+Reason = Literal["slow", "busy", "limit", "credit", "refused", "setup", "too_long", "empty"]
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +80,7 @@ class ModelFailure(Exception):
 
 
 def _read_error(error: Exception) -> dict[str, Any]:
-    """Return what OpenRouter says about an error, or nothing when it cannot be read."""
+    """Return what OpenRouter says about an error, or nothing for other providers."""
     with suppress(ValueError, TypeError, KeyError):
         details = json.loads(getattr(error, "body", ""))["error"]
         if isinstance(details, dict):
@@ -77,31 +89,40 @@ def _read_error(error: Exception) -> dict[str, Any]:
 
 
 def _name_failure(error: Exception) -> ModelFailure | None:
-    """Recognize a failure we expect. Any other gives None, and keeps its traceback."""
+    """Recognize a failure we expect. Any other gives None, and keeps its traceback.
+
+    Some provider packages raise the standard errors of LangChain. Others, such as the one of
+    OpenRouter, only give the code of the answer.
+    """
     if isinstance(error, httpx.TransportError):
         return ModelFailure("busy", type(error).__name__)
     status = getattr(error, "status_code", None)
     details = _read_error(error)
     # An error that comes while the model is answering has status 200, and its code inside.
     code = details.get("code") if status == 200 else status
+    detail = str(code or type(error).__name__)
     spending_limit = (details.get("metadata") or {}).get("limit_source")
     # Paid requests that are still running can use up a small credit for a moment.
     if code == 402 and spending_limit == "openrouter_in_flight_budget":
         return ModelFailure("busy", "402, too many requests at once for the credit")
-    if code == 402 or (code == 403 and spending_limit):
-        return ModelFailure("credit", str(code))
+    # OpenAI has no code of its own for this, only a name.
+    out_of_credit = getattr(error, "code", None) == "insufficient_quota"
+    if code == 402 or (code == 403 and spending_limit) or out_of_credit:
+        return ModelFailure("credit", detail)
     # Moderation, or a key without permission.
-    if code == 403:
-        return ModelFailure("refused", str(code))
-    if code in (401, 404):
-        return ModelFailure("setup", str(code))
+    if code == 403 or isinstance(error, ModelPermissionDeniedError):
+        return ModelFailure("refused", detail)
+    if code in (401, 404) or isinstance(error, (ModelAuthenticationError, ModelNotFoundError)):
+        return ModelFailure("setup", detail)
     # Only limits of the account say when they end, in milliseconds. Those of a provider do not.
     if code == 429:
         reset = getattr(error, "headers", {}).get("X-RateLimit-Reset", "")
         if reset.isdigit():
             return ModelFailure("limit", "429", datetime.fromtimestamp(int(reset) / 1000, UTC))
-    if code in (408, 429) or status == 200:
-        return ModelFailure("busy", str(code or "unreadable answer"))
+    can_retry = isinstance(error, ModelError) and error.is_retryable
+    server_failed = isinstance(code, int) and code >= 500
+    if code in (408, 429) or status == 200 or server_failed or can_retry:
+        return ModelFailure("busy", detail)
     return None
 
 

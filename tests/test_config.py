@@ -9,7 +9,6 @@ from expense_bot.config import Settings, load_texts
 
 ROOT = Path(__file__).parent.parent
 READ_BY_LIBRARIES = {
-    "OPENROUTER_API_KEY",
     "LANGSMITH_TRACING",
     "LANGSMITH_API_KEY",
     "LANGSMITH_AGENT_ID",
@@ -43,7 +42,7 @@ def test_defaults(env):
     }
     assert (s.model.timeout_seconds, s.model.max_calls, s.model.history_messages) == (60, 8, 10)
     assert (s.app.data_dir, s.app.config_dir) == (Path("/data"), Path("/config"))
-    assert (s.app.log_level, s.model.base_url) == ("INFO", None)
+    assert (s.app.log_level, s.model.base_url, s.model.api_key) == ("INFO", None, None)
 
 
 def test_required_values_and_paths(env, tmp_path):
@@ -103,8 +102,8 @@ def test_blank_secret_is_refused(env, name, blank):
     "change",
     [
         {"TIMEZONE": "Mars/Base"},
-        {"MODEL": "openrouter/free"},
         {"MODEL": "openrouter:"},
+        {"MODEL": "vendor/model:free"},  # a name of OpenRouter, without the provider
         {"HISTORY_MESSAGES": "0"},
         {"MODEL_TEMPERATURE": "-1"},
         {"OTHER_PERSON_ID": "1"},

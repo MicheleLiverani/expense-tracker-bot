@@ -1,7 +1,6 @@
 import pytest
 
-from expense_bot.agent import Card
-from expense_bot.cards import render_card
+from expense_bot.chat.cards import render_card
 from expense_bot.config import Settings
 from tests.fakes import ANNA, GROUP
 
@@ -16,7 +15,7 @@ NEW = {
 @pytest.fixture
 def render(engine, settings, texts):
     def _render(ctx, tool, settings=settings, **args):
-        return render_card(engine, settings, texts, ctx, Card("id", "call", tool, args))
+        return render_card(engine, settings, texts, ctx, {"name": tool, "args": args})
 
     return _render
 
