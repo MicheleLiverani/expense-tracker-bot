@@ -808,6 +808,7 @@ def test_main_stops_at_once_if_a_prompt_is_broken(real_env, engine, monkeypatch,
     shutil.copytree(CONFIG_DIR, tmp_path / "config")
     (tmp_path / "config" / "prompt.md").write_text("{typo}")
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr(Application, "run_polling", lambda *_, **__: None)
     with pytest.raises(SystemExit, match=r"prompt\.md"):
         main()
 
