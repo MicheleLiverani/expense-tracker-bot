@@ -23,6 +23,9 @@ The proposal for 20 was cancelled, then "{reference_person}: no, erano 25"
 "{other_person}: ti ho ridato 100 euro"
 -> add_settlement(payer="{other_person}", amount=100, occurred_on="{today}")
 
+"{reference_person}: {other_person} mi ha dato 50 euro"
+-> add_settlement(payer="{other_person}", amount=50, occurred_on="{today}")
+
 "{other_person}: siamo pari, ti ho dato tutto"
 -> get_balance(), then add_settlement with the full amount and the person who owed it as payer
 

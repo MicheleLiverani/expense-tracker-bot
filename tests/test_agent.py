@@ -13,7 +13,7 @@ from expense_bot.agent import Conversation, build_model
 from expense_bot.config import Settings
 from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
 from expense_bot.middleware import build_prompt
-from expense_bot.tools import is_allowed
+from expense_bot.tools import WRITE_TOOLS_BY_KIND, is_allowed
 from tests.fakes import ANNA, GROUP, ScriptedModel, calls, query, shared
 
 PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
@@ -497,7 +497,7 @@ def test_prompt_filled(engine, settings, ctx):
 def test_prompt_names_only_tools_of_the_chat(engine, settings, ctx):
     prompt = build_prompt(engine, settings, ctx)
     named = set(re.findall(r"\b(?:add|export|get|query)_\w+", prompt))
-    assert "query_expenses" in named
+    assert named & WRITE_TOOLS_BY_KIND[ctx.kind]
     assert [name for name in named if not is_allowed(name, ctx.kind)] == []
 
 
