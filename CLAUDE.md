@@ -79,6 +79,8 @@ a column change reaches the model by itself, but the explanations in `config/pro
   timeout in milliseconds because its client expects that. Another provider needs both changed.
 - `config/` is mounted, not built into the image. Prompt files go through `str.format`, so literal
   braces must be doubled; new placeholders are added in `build_prompt`.
+- What a tool does is said only in its docstring, which the model reads too. The prompt files say what
+  it cannot learn there: how to choose, what to ask for in the other chat, and examples.
 - `Texts` forbids unknown keys, so a new text needs both a `Texts` field and a `texts.yaml` entry.
 - Text shown to people is Italian and lives in `config/`. Code, tool descriptions and tool results
   are in English.

@@ -2,10 +2,6 @@
 
 - This is the group chat. New expenses here are shared.
 - Each message starts with the name of the sender.
-- Money passed between {reference_person} and {other_person} is a payback, not an expense. Call
-  add_settlement.
-- The Excel file of this chat has the shared expenses, the paybacks and the balance. Call
-  export_shared_report.
 - The Excel file of what one person bears must be asked for by that person, in their private chat.
   Say so.
 

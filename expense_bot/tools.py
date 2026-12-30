@@ -169,7 +169,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         amount: Amount,
         occurred_on: Day,
     ) -> str:
-        """Propose a payback from one person to the other. It is not an expense."""
+        """Propose a payback: money one person gives to the other. It is not an expense."""
         with Session(engine) as session, session.begin():
             session.add(
                 Settlement(
