@@ -60,10 +60,29 @@ set those variables in the shell, because both win over the file. The other comm
 for production: for development, add `--env-file .env.development` after `docker compose`.
 
 Logs: `docker compose logs -f bot`. A problem of the model or of the connection takes one line. An
-`ERROR` line about the model needs you: `credit` means that the credit or the spending limit on
-OpenRouter is used up, `setup` a wrong key or model name, `refused` a message blocked by moderation
+`ERROR` line about the model needs you: `credit` means that the credit or the spending limit at the
+provider is used up, `setup` a wrong key or model name, `refused` a message blocked by moderation
 or a key without permission. A traceback is a bug. Run the `up` command again after changing the env file. Never
 run two bots with the same token.
+
+## Use another model provider
+
+The bot works with any model that LangChain supports and that can call tools. Only the package for
+[OpenRouter](https://openrouter.ai) is installed. For another provider:
+
+1. Find its name and its package in the
+   [list of LangChain](https://docs.langchain.com/oss/python/integrations/chat).
+2. Install the package, for example for Anthropic:
+
+   ```bash
+   uv add langchain-anthropic
+   ```
+
+3. In the env file, set `MODEL` to `provider:model`, such as `anthropic:<model>`, and `MODEL_API_KEY`
+   to your key.
+4. Run the `up` command above again. It rebuilds the image with the new package.
+
+If the package is missing, the bot stops at once and the log names it.
 
 ## Admin page
 

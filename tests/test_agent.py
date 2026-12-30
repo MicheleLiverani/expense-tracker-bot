@@ -4,9 +4,19 @@ import shutil
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
+from unittest.mock import Mock
 
 import httpx
 import pytest
+from langchain_core.exceptions import (
+    ModelAPIError,
+    ModelAuthenticationError,
+    ModelConnectionError,
+    ModelNotFoundError,
+    ModelPermissionDeniedError,
+    ModelRateLimitError,
+    ModelTimeoutError,
+)
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import select
@@ -352,6 +362,40 @@ def test_known_failure(talk, provider, texts, caplog, response, reason, level, a
     assert "secret detail" not in caplog.text
 
 
+class OutOfCredit(ModelRateLimitError):
+    """What OpenAI raises when the credit is used up."""
+
+    status_code = 429
+    code = "insufficient_quota"
+
+
+@pytest.mark.parametrize(
+    ("error", "reason", "attempts"),
+    [
+        (ModelRateLimitError, "busy", 3),
+        (ModelAPIError, "busy", 3),
+        (ModelConnectionError, "busy", 3),
+        (ModelTimeoutError, "busy", 3),
+        (ModelAuthenticationError, "setup", 1),
+        (ModelNotFoundError, "setup", 1),
+        (ModelPermissionDeniedError, "refused", 1),
+        (OutOfCredit, "credit", 1),
+    ],
+)
+def test_known_failure_of_any_provider(talk, texts, caplog, monkeypatch, error, reason, attempts):
+    """These are the errors of LangChain, which the packages of the providers raise."""
+    monkeypatch.setattr("expense_bot.middleware.RETRY_DELAY_SECONDS", 0)
+    model = ScriptedModel(*[error("secret detail")] * 3)
+
+    async def scenario(phone):
+        assert read(await phone.write(ANNA, "ciao")) == [getattr(texts, f"model_{reason}")]
+
+    talk(model, scenario)
+    assert len(model.seen) == attempts
+    assert f"Model {reason}: " in caplog.text
+    assert "secret detail" not in caplog.text
+
+
 def test_unknown_failure_keeps_its_traceback(talk, provider, texts, caplog):
     model, waiting = provider(refused(400), answered("mai"))
 
@@ -600,8 +644,10 @@ def test_prompt_uses_current_categories(talk, engine):
 
 
 def test_build_model(env, monkeypatch):
-    monkeypatch.setenv("OPENROUTER_API_KEY", "key")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)  # a failure would print a real key
+    env |= {"MODEL_API_KEY": "secret-key"}
     model = build_model(Settings.from_env(env))
+    assert vars(model)["openrouter_api_key"].get_secret_value() == "secret-key"
     assert type(model).__name__ == "ChatOpenRouter"
     assert vars(model)["request_timeout"] == 60_000  # milliseconds
     assert vars(model)["temperature"] == 0
@@ -609,3 +655,16 @@ def test_build_model(env, monkeypatch):
     changed = vars(build_model(Settings.from_env(env | changes)))
     assert changed["temperature"] == 0.5
     assert "https://example.com/v1" in changed.values()
+
+
+def test_without_a_key_the_provider_package_reads_its_own_variable(env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "own-key")
+    model = build_model(Settings.from_env(env))
+    assert vars(model)["openrouter_api_key"].get_secret_value() == "own-key"
+
+
+def test_other_providers_count_the_timeout_in_seconds(env, monkeypatch):
+    build = Mock()
+    monkeypatch.setattr("expense_bot.agent.init_chat_model", build)
+    build_model(Settings.from_env(env | {"MODEL": "anthropic:some-model"}))
+    build.assert_called_once_with("anthropic:some-model", timeout=60, temperature=0)

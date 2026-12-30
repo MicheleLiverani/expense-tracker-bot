@@ -703,7 +703,7 @@ def test_dates_follow_when_the_message_was_sent(play, add):
 
 @pytest.fixture
 def real_env(env, monkeypatch):
-    for name, value in (env | {"OPENROUTER_API_KEY": "key"}).items():
+    for name, value in (env | {"MODEL_API_KEY": "key"}).items():
         monkeypatch.setenv(name, value)
 
 
