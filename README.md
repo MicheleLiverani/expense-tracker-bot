@@ -83,10 +83,14 @@ The bot works with any model that LangChain supports and that can call tools. On
    ```
 
 3. In the env file, set `MODEL` to `provider:model`, such as `anthropic:<model>`, and `MODEL_API_KEY`
-   to your key.
+   to your key. Some providers need their own variables instead, such as Cohere, Amazon Bedrock, Vertex AI
+   and Azure: add to the env file those named in the page of the provider.
 4. Run the `up` command above again. It rebuilds the image with the new package.
 
-If the package is missing, the bot stops at once and the log names it.
+If the package is missing, the bot does not start and the log names it.
+
+Some models refuse to change the temperature, such as the recent ones of Claude. Then every answer fails
+with a traceback that names `temperature`: set `MODEL_TEMPERATURE=1`.
 
 ## Admin page
 
