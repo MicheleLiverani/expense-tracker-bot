@@ -3,6 +3,7 @@ import re
 import shutil
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -11,7 +12,13 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from expense_bot.agent import build_agent, build_model, build_thread, compact_storage
+from expense_bot.agent import (
+    build_agent,
+    build_model,
+    build_thread,
+    compact_storage,
+    run_agent,
+)
 from expense_bot.config import Settings
 from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
 from expense_bot.middleware import build_prompt, check_prompts
@@ -122,6 +129,24 @@ def test_two_expenses_two_cards(talk, amounts):
 
     talk(model, scenario)
     assert amounts() == [32]
+
+
+def test_cards_follow_the_order_of_the_proposals(talk, monkeypatch):
+    """LangGraph gives the interrupts in no fixed order."""
+
+    async def shuffle(*args):
+        output = await run_agent(*args)
+        return replace(output, interrupts=output.interrupts[::-1])
+
+    async def scenario(phone):
+        for run in (run_agent, shuffle):
+            monkeypatch.setattr("expense_bot.telegram.run_agent", run)
+            cards = await phone.write(GROUP, "tre spese")
+            prices = [card.text.splitlines()[2].split(" EUR")[0] for card in cards]
+            assert prices == ["1,00", "2,00", "3,00"]
+
+    three = [calls(shared(1), shared(2), shared(3)) for _ in range(2)]
+    talk(ScriptedModel(*three), scenario)
 
 
 def test_save_plus_invalid_continues(talk, amounts):

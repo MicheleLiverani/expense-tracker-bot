@@ -352,7 +352,9 @@ class Bot:
                 shutil.rmtree(report.parent)
         for part in batched(last.text if is_answer else "", MessageLimit.MAX_TEXT_LENGTH):
             await chat.send_message("".join(part))
-        for card in output.interrupts:
+        # LangGraph gives them in no fixed order. Follow the one of the proposals.
+        calls = [call["id"] for m in messages if isinstance(m, AIMessage) for call in m.tool_calls]
+        for card in sorted(output.interrupts, key=lambda c: calls.index(c.value["tool_call_id"])):
             text = render_card(self._engine, self._settings, self._texts, ctx, card.value)
             buttons = [
                 InlineKeyboardButton(self._texts.save, callback_data=f"{SAVE}:{card.id}"),
