@@ -7,6 +7,11 @@ expense. Nothing is saved until one of you taps **Salva**.
 - **Private chat:** your personal expenses. They never count in the balance or in the Excel file of
   the group. The Excel file you get here has everything you bear in a period: your personal
   expenses and your share of the shared ones, whoever paid.
+- **Every Monday at 9:00:** a table with the last week, by category, and the change from the week before.
+  The group gets the shared expenses, and each of you your personal ones in the private chat. Press
+  **Start** in your private chat once, or Telegram does not let the bot write first. If the bot is off
+  at that time, that week is skipped. If its computer goes to sleep during the week, the message comes
+  late.
 - **Tables:** ask for the spending by category, month by month, or one expense at a time. The
   numbers come straight from the database, not from the model.
 - The Excel files include both the first and the last day you ask for.

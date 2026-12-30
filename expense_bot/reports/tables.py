@@ -26,7 +26,13 @@ type Table = tuple[str, str]  # what the model reads, and the HTML that people s
 
 
 def build_category_table(
-    engine: Engine, settings: Settings, texts: Texts, owner: str | None, since: date, until: date
+    engine: Engine,
+    settings: Settings,
+    texts: Texts,
+    owner: str | None,
+    since: date,
+    until: date,
+    note: str = "",
 ) -> Table | None:
     """Show the total of each category, and the part of each person when they are shared.
 
@@ -42,6 +48,8 @@ def build_category_table(
         Whose personal expenses to show. None shows the shared ones.
     since, until : date
         First and last day, both included.
+    note : str
+        A line to write under the table.
 
     Returns
     -------
@@ -72,11 +80,50 @@ def build_category_table(
     html = (
         f"<h3>{escape(f'{_name_owner(texts, owner)}, {period}')}</h3>"
         + _draw_table(rows, strong=(0, len(rows) - 1))
+        + (f"<p>{escape(note)}</p>" if note else "")
         + _draw_section(texts.table_subcategories, subcategories)
         + f"<footer>{escape(count)}</footer>"
     )
     totals = "; ".join(f"{name} {_sum(found):.2f}" for name, found in categories)
     return f"{_sum(expenses):.2f} {settings.locale.currency} in total. {totals}", html
+
+
+def build_weekly_table(
+    engine: Engine, settings: Settings, texts: Texts, owner: str | None, today: date
+) -> Table:
+    """Show the categories of the last complete week, and the change from the week before.
+
+    Parameters
+    ----------
+    engine : Engine
+        The expenses database.
+    settings : Settings
+        Gives the people, and the format of amounts and dates.
+    texts : Texts
+        Gives the labels.
+    owner : str or None
+        Whose personal expenses to show. None shows the shared ones.
+    today : date
+        Any day of the week after, which starts on Monday.
+
+    Returns
+    -------
+    Table
+        Also when there are no expenses. Its text can take the place of the table.
+    """
+    until = today - timedelta(days=today.isoweekday())
+    since = until - timedelta(days=6)
+    week = timedelta(days=7)
+    with Session(engine) as session:
+        total = _sum(_load_expenses(session, settings, owner, since, until))
+        before = _sum(_load_expenses(session, settings, owner, since - week, until - week))
+    sign = "+" if total > before else ""
+    change = texts.table_change.format(amount=sign + format_money(settings, total - before))
+    title = f"{_name_owner(texts, owner)}, {_name_period(settings, texts, since, until)}"
+    line = f"{texts.table_total}: {format_money(settings, total)}"
+    table = build_category_table(engine, settings, texts, owner, since, until, change)
+    empty = f"<h3>{escape(title)}</h3><p>{escape(line)}</p><p>{escape(change)}</p>"
+    return f"{title}\n{line}\n{change}", table[1] if table else empty
 
 
 def build_trend_table(

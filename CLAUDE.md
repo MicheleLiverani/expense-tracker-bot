@@ -77,6 +77,12 @@ table, the sentence of the model is still sent. If the model fails after making 
 still sends the file. The balance has no table: `get_balance` answers in one sentence, and the Excel file
 of the group explains it.
 
+**Weekly summary.** `main` adds one job for the group (shared expenses) and one per person (personal ones)
+to the `JobQueue` of python-telegram-bot, for Monday at 9:00 in the configured timezone. It sends
+`build_weekly_table`, without the model. A short text takes its place if Telegram refuses it, and is what
+the model reads before the next message of that chat, as the answer to a request (`_summaries`). Jobs live
+in memory, so a Monday with the bot off is skipped.
+
 **The model's SQL.** `query_expenses` runs model-written SQL through `agent/queries.py` on a read-only
 connection with row and time limits. The system prompt gets the schema from the SQLAlchemy tables, so
 a column change reaches the model by itself, but the explanations in `config/prompt.md` do not.

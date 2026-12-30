@@ -2,15 +2,17 @@ import asyncio
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
-from telegram.error import BadRequest, Conflict, NetworkError, TimedOut
+from telegram.error import BadRequest, Conflict, Forbidden, NetworkError, TimedOut
 
 from expense_bot.agent.middleware import ModelFailure
 from expense_bot.chat.bot import (
+    SUMMARY_REQUEST,
     _format_reset,
     create_chat_context,
     message_filter,
@@ -797,6 +799,140 @@ def test_dates_follow_when_the_message_was_sent(play, add):
     assert "Today is 2025-03-15." in prompt
     assert 'occurred_on="2025-03-14"' in prompt  # yesterday, in the examples
     assert [name for name, _ in chat.files] == ["mie_spese_2025-03-01_2025-03-15.xlsx"]
+
+
+class FakeTelegram:
+    """Stands in for the bot of the library, and sends to one fake chat."""
+
+    def __init__(self, chat):
+        self.chat = chat
+
+    async def send_message(self, chat_id, text, **_):
+        assert chat_id == self.chat.id
+        await self.chat.send_message(text)
+
+    async def do_api_request(self, *args, **options):
+        await self.chat.do_api_request(*args, **options)
+
+
+def start_week(bot, chat, person="Anna"):
+    """Do what the scheduler does on Monday, for one chat."""
+    job = SimpleNamespace(chat_id=chat.id, data=person)
+    context = SimpleNamespace(job=job, bot=FakeTelegram(chat), **vars(CONTEXT))
+    return bot.send_weekly_summary(context)
+
+
+def test_weekly_summary_goes_in_the_private_chat_and_in_the_history(play, monkeypatch):
+    chat = FakeChat(ANNA)
+    monkeypatch.setattr(
+        "expense_bot.chat.bot.build_weekly_table", lambda *args: (f"{args[3]} {args[4]}", "<p>")
+    )
+    model = ScriptedModel("uno", "due")
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "ciao"), CONTEXT)
+        await start_week(bot, chat)
+        await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
+
+    play(model, scenario)
+    assert (chat.tables, chat.texts) == (["<p>"], ["uno", "due"])
+    text = f"Anna {datetime.now(ZoneInfo('Europe/Rome')).date()}"
+    assert [m.content for m in model.seen[1][-2:]] == [text, "così tanto?"]
+
+
+def test_shared_summary_goes_in_the_group_and_only_in_its_history(play):
+    group, private = FakeChat(GROUP), FakeChat(ANNA)
+    model = ScriptedModel("sì", "ciao")
+
+    async def scenario(bot):
+        await start_week(bot, group, None)
+        await bot.on_message(written(group, BRUNO, "così tanto?"), CONTEXT)
+        await bot.on_message(written(private, ANNA, "ciao"), CONTEXT)
+
+    play(model, scenario)
+    assert "<h3>Spese condivise, " in group.tables[0]
+    (request, summary, question), others = [[m.content for m in s[1:]] for s in model.seen]
+    assert (request, question, others) == (SUMMARY_REQUEST, "Bruno: così tanto?", ["ciao"])
+    assert summary.startswith("Spese condivise, ")
+
+
+def test_weekly_summary_keeps_an_earlier_failure_in_the_history(play, texts):
+    chat = FakeChat(ANNA)
+    model = ScriptedModel(ModelFailure("slow", "detail"), "due")
+
+    async def scenario(bot):
+        update = written(chat, ANNA, "libro 20")
+        with pytest.raises(ModelFailure) as caught:
+            await bot.on_message(update, CONTEXT)
+        await bot.on_error(update, SimpleNamespace(error=caught.value, **vars(CONTEXT)))
+        await start_week(bot, chat)
+        await bot.on_message(written(chat, ANNA, "allora?"), CONTEXT)
+
+    play(model, scenario)
+    seen = [m.content for m in model.seen[1][1:]]
+    assert seen[:3] + seen[4:] == ["libro 20", texts.model_slow, SUMMARY_REQUEST, "allora?"]
+    assert "Spese personali di Anna" in seen[3]
+
+
+def test_model_sees_the_weekly_summary_in_an_empty_chat(play):
+    """The history must start with a person, so a summary alone would be cut."""
+    chat = FakeChat(ANNA)
+    model = ScriptedModel("sì")
+
+    async def scenario(bot):
+        await start_week(bot, chat)
+        await start_week(bot, chat)  # only the last one counts
+        await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
+
+    play(model, scenario)
+    request, summary, question = [m.content for m in model.seen[0][1:]]
+    assert (request, question) == (SUMMARY_REQUEST, "così tanto?")
+    assert "Spese personali di Anna" in summary
+
+
+@pytest.mark.parametrize("button", [0, 1])
+def test_a_tap_does_not_hide_the_weekly_summary_from_the_model(play, button):
+    chat = FakeChat(ANNA)
+    model = ScriptedModel(calls(("add_personal_expense", PERSONAL_ARGS)), "sì")
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "libro 20"), CONTEXT)
+        await start_week(bot, chat)
+        await bot.on_tap(tapped(chat, ANNA, chat.sent[0], button), CONTEXT)
+        await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
+
+    play(model, scenario)
+    assert "Spese personali di Anna" in model.seen[1][-2].content
+
+
+def test_log_says_why_a_message_was_not_delivered(play, no_wait, caplog):
+    """A bot cannot write first to a person who never opened its chat."""
+    chat = FakeChat(ANNA)
+    chat.table_error = Forbidden("bot can't initiate conversation with a user")
+    chat.failures = [Forbidden("bot can't initiate conversation with a user")] * 10
+
+    async def scenario(bot):
+        await start_week(bot, chat)
+        await asyncio.sleep(0.05)
+
+    play(ScriptedModel(), scenario)
+    assert chat.texts == []
+    assert "not delivered: Forbidden: bot can't initiate conversation" in caplog.text
+
+
+def test_weekly_summary_is_a_text_when_the_table_is_not_sent(play, no_wait):
+    chat = FakeChat(ANNA)
+    chat.table_error = TimedOut()
+    chat.failures = [TimedOut()]
+
+    async def scenario(bot):
+        await start_week(bot, chat)
+        await asyncio.sleep(0.05)
+
+    play(ScriptedModel(), scenario)
+    (text,) = chat.texts
+    assert text.startswith("Spese personali di Anna, ")
+    assert "Totale: 0,00 EUR" in text
 
 
 def test_only_new_text_messages_are_handled():

@@ -2,11 +2,13 @@
 
 import logging
 from contextlib import AsyncExitStack
+from datetime import time
+from typing import cast
 
 import httpx
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from telegram import Update
-from telegram.ext import Application, CallbackQueryHandler, MessageHandler
+from telegram.ext import Application, CallbackQueryHandler, JobQueue, MessageHandler
 from telegram.request import HTTPXRequest
 
 from expense_bot.agent.agent import build_agent, build_model, compact_storage
@@ -16,6 +18,9 @@ from expense_bot.config import Settings, load_texts
 from expense_bot.db import make_engine
 
 logger = logging.getLogger(__name__)
+
+MONDAY = 1  # the library counts from Sunday
+SUMMARY_HOUR = 9
 
 
 def build_request() -> HTTPXRequest:
@@ -53,6 +58,17 @@ def main() -> None:
         application.add_handler(MessageHandler(message_filter, bot.on_message))
         application.add_handler(CallbackQueryHandler(bot.on_tap))
         application.add_error_handler(bot.on_error)
+        # A private chat has the same id as the person. The group is for both.
+        chats = {person.id: person.name for person in settings.people.both}
+        for chat_id, person in (chats | {settings.telegram.group_id: None}).items():
+            cast("JobQueue", application.job_queue).run_daily(
+                bot.send_weekly_summary,
+                time(SUMMARY_HOUR, tzinfo=settings.locale.timezone),
+                days=(MONDAY,),
+                chat_id=chat_id,
+                data=person,
+                job_kwargs={"misfire_grace_time": None},  # late is better than never
+            )
         logger.info("Bot started")
 
     async def stop(_: Application) -> None:

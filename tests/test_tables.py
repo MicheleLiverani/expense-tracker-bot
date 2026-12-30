@@ -10,6 +10,7 @@ from expense_bot.reports.tables import (
     build_category_table,
     build_expense_table,
     build_trend_table,
+    build_weekly_table,
 )
 
 FIRST, LAST = date(2026, 12, 1), date(2026, 12, 31)
@@ -149,3 +150,47 @@ def test_nothing_to_show(build, add):
     assert build(build_trend_table, None, LAST, 6) is None
     add(occurred_on=date(2026, 1, 1))
     assert build(build_trend_table, None, LAST, 6) is None
+
+
+MONDAY = date(2026, 12, 28)
+
+
+def test_week_of_the_shared_expenses(build, add):
+    add("10.00", occurred_on=date(2026, 12, 20), **HALF)
+    add("20.00", occurred_on=date(2026, 12, 21), **HALF)
+    add("30.50", "Hobby", person=OTHER, occurred_on=date(2026, 12, 27), **HALF)
+    add("99.00", occurred_on=MONDAY, **HALF)
+    add("7.00", occurred_on=date(2026, 12, 22), **OF_ANNA)
+    text, html = build(build_weekly_table, None, MONDAY)
+    assert "<h3>Spese condivise, 21/12/2026 - 27/12/2026</h3>" in html
+    assert read_rows(html)[1:] == [
+        ["🎉 Tempo Libero e Svago", "30,50", "15,25", "15,25"],
+        ["🛒 Spesa e Alimentari", "20,00", "10,00", "10,00"],
+        ["Totale", "50,50", "25,25", "25,25"],
+    ]
+    assert "<p>+40,50 EUR rispetto alla settimana prima</p>" in html
+    assert text == (
+        "Spese condivise, 21/12/2026 - 27/12/2026\n"
+        "Totale: 50,50 EUR\n"
+        "+40,50 EUR rispetto alla settimana prima"
+    )
+
+
+@pytest.mark.parametrize(("person", "total"), [("Anna", "7,00"), ("Bruno", "5,00")])
+def test_week_of_one_person(build, add, person, total):
+    day = {"occurred_on": date(2026, 12, 21)}
+    add("100.00", **HALF, **day)
+    add("7.00", **OF_ANNA, **day)
+    add("5.00", **OF_BRUNO, **day)
+    _, html = build(build_weekly_table, person, date(2027, 1, 3))  # a Sunday, not over yet
+    assert f"<h3>Spese personali di {person}, 21/12/2026 - 27/12/2026</h3>" in html
+    assert read_rows(html)[-1] == ["Totale", total]
+
+
+def test_week_without_expenses(build, add):
+    add("12.00", occurred_on=date(2026, 12, 14), **OF_ANNA)
+    text, html = build(build_weekly_table, "Anna", MONDAY)
+    assert "<h3>Spese personali di Anna, 21/12/2026 - 27/12/2026</h3>" in html
+    for shown in (text, html):
+        assert "Totale: 0,00 EUR" in shown
+        assert "-12,00 EUR rispetto alla settimana prima" in shown

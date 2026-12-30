@@ -261,6 +261,7 @@ class Texts(BaseModel):
     table_total: str
     table_subcategories: str
     table_count: str
+    table_change: str
     table_in_progress: str
     table_average: str
     table_highest: str

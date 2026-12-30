@@ -10,6 +10,7 @@ from telegram.ext import Application
 from expense_bot.chat.bot import message_filter
 from expense_bot.main import build_request, main
 from tests.conftest import CONFIG_DIR
+from tests.fakes import ANNA, BRUNO, GROUP, NOW
 
 
 @pytest.fixture
@@ -25,7 +26,7 @@ def test_main_starts_and_stops_the_bot(real_env, engine, monkeypatch):
         monkeypatch.setattr(library, "level", logging.DEBUG)
     compact = AsyncMock()
     monkeypatch.setattr("expense_bot.main.compact_storage", compact)
-    handled = []
+    handled, jobs = [], []
 
     def run(application, allowed_updates):
         async def start_and_stop():
@@ -33,6 +34,7 @@ def test_main_starts_and_stops_the_bot(real_env, engine, monkeypatch):
             handled.extend(handler.callback.__name__ for handler in application.handlers[0])
             assert application.handlers[0][0].filters is message_filter
             handled.extend(callback.__name__ for callback in application.error_handlers)
+            jobs.extend(application.job_queue.jobs())
             await application.post_shutdown(application)
 
         asyncio.run(start_and_stop())
@@ -41,6 +43,15 @@ def test_main_starts_and_stops_the_bot(real_env, engine, monkeypatch):
     monkeypatch.setattr(Application, "run_polling", run)
     main()
     assert handled == ["on_message", "on_tap", "on_error"]
+    assert [(job.chat_id, job.data) for job in jobs] == [
+        (ANNA.chat_id, "Anna"),
+        (BRUNO.chat_id, "Bruno"),
+        (GROUP.chat_id, None),
+    ]
+    for job in jobs:
+        monday = job.job.trigger.get_next_fire_time(None, NOW)  # NOW is a Saturday
+        assert monday.isoformat() == "2026-12-28T09:00:00+01:00"
+        assert job.job.misfire_grace_time is None  # late is better than never
     compact.assert_awaited_once()
     # Their lower levels can log the token of the bot.
     assert [library.level for library in libraries] == [logging.WARNING] * 2
