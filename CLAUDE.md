@@ -61,6 +61,10 @@ model can correct; any other exception is logged and hidden from it.
 paybacks, group) and `build_personal_report` (what the sender bears, whoever paid, private chat). They
 only choose rows and totals, and `_write_file` writes both.
 
+**Weekly summary.** `main` adds one job per person to the `JobQueue` of python-telegram-bot, for Monday
+at 9:00 in the configured timezone. `summary.py` writes the text without the model. Jobs live in memory,
+so a Monday with the bot off is skipped.
+
 **The model's SQL.** `query_expenses` runs model-written SQL through `queries.py` on a read-only
 connection with row and time limits. The system prompt gets the schema from the SQLAlchemy tables, so
 a column change reaches the model by itself, but the explanations in `config/prompt.md` do not.

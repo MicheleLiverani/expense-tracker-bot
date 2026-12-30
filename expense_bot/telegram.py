@@ -208,7 +208,7 @@ class Bot:
                 text = template.format(card=_add_mark(query, mark))
                 # The model knows the card already, and could learn to write "saved" by itself.
                 told = template.format(card="").strip()
-            self._unseen[ctx.chat_id].append(told)
+            self._unseen[ctx.chat_id] = [told]  # it replaces an older failure
             await self._send_surely(chat, text, context)
 
     async def on_error(self, update: object, context: Any) -> None:
@@ -284,6 +284,9 @@ class Bot:
             if outcome is None:
                 raise
             return outcome, error
+        # An older failure would come after this result, as if the save had failed.
+        if not output.interrupts:
+            self._unseen.pop(ctx.chat_id, None)
         new = tuple(card for card in output.interrupts if card.id not in open_before)
         outcome = find_outcome(output.value["messages"], call_id) or "failed"
         return outcome, replace(output, interrupts=new)

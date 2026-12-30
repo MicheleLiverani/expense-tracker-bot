@@ -23,10 +23,10 @@ def client(settings, engine):
     return TestClient(create_app(settings, engine), raise_server_exceptions=False)
 
 
-def login(client, password="admin-password"):
+def login(client, password="admin-password", username="admin"):
     return client.post(
         "/admin/login",
-        data={"username": "admin", "password": password},
+        data={"username": username, "password": password},
         follow_redirects=False,
     )
 
@@ -71,8 +71,9 @@ def test_requires_login(client, page):
     assert response.headers["location"].endswith("/admin/login")
 
 
-def test_wrong_password_refused(client):
-    assert login(client, "wrong").status_code == 400
+@pytest.mark.parametrize("wrong", [{"password": "wrong"}, {"username": "wrong"}])
+def test_wrong_credentials_refused(client, wrong):
+    assert login(client, **wrong).status_code == 400
     assert client.get("/admin/expense/list", follow_redirects=False).is_redirect
 
 

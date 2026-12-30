@@ -7,6 +7,9 @@ expense. Nothing is saved until one of you taps **Salva**.
 - **Private chat:** your personal expenses. They never count in the balance or in the Excel file of
   the group. The Excel file you get here has everything you bear in a period: your personal
   expenses and your share of the shared ones, whoever paid.
+- **Every Monday at 9:00:** each of you gets, in the private chat, the total of your personal expenses
+  of the last week, by category, and the change from the week before. If the bot is off at that time,
+  that week is skipped.
 - The Excel files include both the first and the last day you ask for.
 - Both of you can ask about everything, including each other's personal expenses.
 - To correct a proposal, write the correction. A saved expense can only be
