@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from telegram.error import TimedOut
 
-from expense_bot.tools import ChatContext
+from expense_bot.agent.tools import ChatContext
 
 TODAY = date(2026, 12, 26)
 NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)

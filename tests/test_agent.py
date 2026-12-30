@@ -22,17 +22,17 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from expense_bot.agent import (
+from expense_bot.agent.agent import (
     build_agent,
     build_model,
     build_thread,
     compact_storage,
     run_agent,
 )
+from expense_bot.agent.middleware import build_prompt, check_prompts
+from expense_bot.agent.tools import WRITE_TOOLS_BY_KIND, is_allowed
 from expense_bot.config import Settings
 from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
-from expense_bot.middleware import build_prompt, check_prompts
-from expense_bot.tools import WRITE_TOOLS_BY_KIND, is_allowed
 from tests.fakes import (
     ANNA,
     GROUP,
@@ -150,7 +150,7 @@ def test_cards_follow_the_order_of_the_proposals(talk, monkeypatch):
 
     async def scenario(phone):
         for run in (run_agent, shuffle):
-            monkeypatch.setattr("expense_bot.telegram.run_agent", run)
+            monkeypatch.setattr("expense_bot.chat.bot.run_agent", run)
             cards = await phone.write(GROUP, "tre spese")
             prices = [card.text.splitlines()[2].split(" EUR")[0] for card in cards]
             assert prices == ["1,00", "2,00", "3,00"]
@@ -180,7 +180,7 @@ def test_crash_while_saving_is_a_failed_card(talk, amounts, monkeypatch):
 
     async def scenario(phone):
         (card,) = await phone.write(GROUP, "Eurospin 20")
-        monkeypatch.setattr("expense_bot.tools.find_by_name", crash)
+        monkeypatch.setattr("expense_bot.agent.tools.find_by_name", crash)
         assert read(await phone.tap(GROUP, card)) == ["Non l'ho salvata."]
         assert card.text.endswith("⚠️ Non salvata")
         assert read(await phone.write(GROUP, "ciao")) == ["ciao"]
@@ -199,7 +199,7 @@ def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, call):
     def crash(*_):
         raise RuntimeError("secret detail")
 
-    monkeypatch.setattr("expense_bot.tools.compute_balance", crash)
+    monkeypatch.setattr("expense_bot.agent.tools.compute_balance", crash)
 
     async def scenario(phone):
         assert read(await phone.write(GROUP, "prova")) == ["Non riesco."]
@@ -355,7 +355,7 @@ def test_known_failure(talk, provider, texts, caplog, response, reason, level, a
 
     talk(model, scenario)
     assert len(waiting) == 4 - attempts
-    (line,) = [record for record in caplog.records if record.name == "expense_bot.telegram"]
+    (line,) = [record for record in caplog.records if record.name == "expense_bot.chat.bot"]
     assert (line.levelname, line.exc_info) == (level, None)
     assert line.getMessage().startswith(f"Model {reason}: ")
     assert line.getMessage().endswith("(chat personal)")
@@ -384,7 +384,7 @@ class OutOfCredit(ModelRateLimitError):
 )
 def test_known_failure_of_any_provider(talk, texts, caplog, monkeypatch, error, reason, attempts):
     """These are the errors of LangChain, which the packages of the providers raise."""
-    monkeypatch.setattr("expense_bot.middleware.RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr("expense_bot.agent.middleware.RETRY_DELAY_SECONDS", 0)
     model = ScriptedModel(*[error("secret detail")] * 3)
 
     async def scenario(phone):
@@ -404,7 +404,7 @@ def test_unknown_failure_keeps_its_traceback(talk, provider, texts, caplog):
 
     talk(model, scenario)
     assert len(waiting) == 1
-    (line,) = [record for record in caplog.records if record.name == "expense_bot.telegram"]
+    (line,) = [record for record in caplog.records if record.name == "expense_bot.chat.bot"]
     assert line.levelname == "ERROR"
     assert line.exc_info
 
@@ -665,6 +665,6 @@ def test_without_a_key_the_provider_package_reads_its_own_variable(env, monkeypa
 
 def test_other_providers_count_the_timeout_in_seconds(env, monkeypatch):
     build = Mock()
-    monkeypatch.setattr("expense_bot.agent.init_chat_model", build)
+    monkeypatch.setattr("expense_bot.agent.agent.init_chat_model", build)
     build_model(Settings.from_env(env | {"MODEL": "anthropic:some-model"}))
     build.assert_called_once_with("anthropic:some-model", timeout=60, temperature=0)

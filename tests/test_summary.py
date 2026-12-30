@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from expense_bot.config import OTHER
-from expense_bot.summary import build_weekly_summary
+from expense_bot.reports.summary import build_weekly_summary
 
 MONDAY = date(2026, 12, 28)
 

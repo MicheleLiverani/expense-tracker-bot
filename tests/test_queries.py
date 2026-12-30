@@ -2,9 +2,9 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from expense_bot.agent.queries import describe_schema, run_query
 from expense_bot.config import Settings
 from expense_bot.db import Expense
-from expense_bot.queries import describe_schema, run_query
 
 
 def count(engine):

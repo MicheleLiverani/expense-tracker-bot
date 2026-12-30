@@ -39,10 +39,16 @@ from langgraph.types import Command
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from expense_bot.agent.queries import describe_schema
+from expense_bot.agent.tools import (
+    WRITE_TOOLS,
+    ChatContext,
+    InvalidCallError,
+    check_write,
+    is_allowed,
+)
 from expense_bot.config import Settings
 from expense_bot.db import PERSONAL, SHARED, Category
-from expense_bot.queries import describe_schema
-from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidCallError, check_write, is_allowed
 
 CANCELLED = "Cancelled by the user. Nothing was saved."
 INTERRUPTED = "Interrupted. Check with query_expenses whether it was saved."

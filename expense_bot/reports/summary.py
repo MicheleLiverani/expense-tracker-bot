@@ -8,9 +8,9 @@ from operator import itemgetter
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from expense_bot.cards import format_money, format_name
 from expense_bot.config import Settings, Texts
 from expense_bot.db import Expense
+from expense_bot.formatting import format_money, format_name
 
 
 def build_weekly_summary(

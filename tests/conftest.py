@@ -12,10 +12,10 @@ import pytest
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy.orm import Session
 
-from expense_bot.agent import build_agent, build_model
+from expense_bot.agent.agent import build_agent, build_model
+from expense_bot.chat.bot import Bot
 from expense_bot.config import REFERENCE, Settings, load_texts
 from expense_bot.db import Expense, Subcategory, find_by_name, init_db, make_engine
-from expense_bot.telegram import Bot
 from tests.fakes import Phone
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
@@ -117,7 +117,7 @@ def lose_results(monkeypatch):
 def provider(settings, monkeypatch):
     """Build the real OpenRouter model on a fake server, which gives one response per request."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "key")
-    monkeypatch.setattr("expense_bot.middleware.RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setattr("expense_bot.agent.middleware.RETRY_DELAY_SECONDS", 0)
 
     def _provider(*responses):
         waiting = list(responses)
