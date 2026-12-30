@@ -1,4 +1,5 @@
 import asyncio
+import socket
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -7,12 +8,19 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
-from telegram.error import TimedOut
+from telegram.error import BadRequest, Conflict, NetworkError, TimedOut
 
 from expense_bot.config import Settings
 from expense_bot.db import Expense
-from expense_bot.telegram import Bot, create_chat_context, message_filter
-from tests.fakes import ScriptedModel, calls, query, shared
+from expense_bot.middleware import ModelFailure
+from expense_bot.telegram import (
+    Bot,
+    _format_reset,
+    build_request,
+    create_chat_context,
+    message_filter,
+)
+from tests.fakes import ScriptedModel, calls, query, refused, shared
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
 CONTEXT = SimpleNamespace(application=SimpleNamespace(create_task=asyncio.create_task))
@@ -26,6 +34,7 @@ class FakeChat:
         self.sent = []
         self.files = []
         self.failures = []  # raised by the next messages, one each. None lets one pass
+        self.actions = []
 
     async def send_message(self, text, **options):
         if self.failures and (failure := self.failures.pop(0)):
@@ -43,6 +52,10 @@ class FakeChat:
         message.edit_reply_markup = edit_reply_markup
         self.sent.append(message)
         return message
+
+    async def send_action(self, action):
+        self.actions.append(action)
+        raise TimedOut  # must be ignored
 
     async def send_document(self, document, filename):
         self.files.append((filename, document.read(2)))
@@ -470,6 +483,147 @@ def test_model_error_replies(play, texts):
     play(ScriptedModel(ConnectionError("down"), "eccomi"), scenario)
     assert chat.texts == [texts.error, "eccomi"]
     assert stranger.sent == []
+
+
+def fail(play, model, caplog):
+    """Send a message that fails, and return what the person reads and the lines of the log."""
+    chat = FakeChat(ANNA)
+
+    async def scenario(bot):
+        update = written(chat, ANNA, "ciao")
+        try:
+            await bot.on_message(update, CONTEXT)
+        except Exception as error:
+            await bot.on_error(update, SimpleNamespace(error=error, **vars(CONTEXT)))
+
+    play(model, scenario)
+    return chat.texts, [r for r in caplog.records if r.name == "expense_bot.telegram"]
+
+
+@pytest.mark.parametrize(
+    ("code", "text", "level"),
+    [
+        (402, "model_credit", "ERROR"),
+        (403, "model_refused", "ERROR"),
+        (401, "model_setup", "ERROR"),
+        (429, "model_busy", "WARNING"),
+    ],
+)
+def test_known_failure_has_its_text_and_one_line(play, provider, texts, caplog, code, text, level):
+    model, _ = provider(*[refused(code)] * 3)
+    sent, (line,) = fail(play, model, caplog)
+    assert sent == [getattr(texts, text)]
+    assert (line.levelname, line.exc_info) == (level, None)
+    assert f"{code} (chat personal)" in line.getMessage()
+
+
+@pytest.mark.parametrize("reason", ["slow", "too_long"])
+def test_other_known_failures(play, texts, caplog, reason):
+    sent, (line,) = fail(play, ScriptedModel(ModelFailure(reason, "detail")), caplog)
+    assert sent == [getattr(texts, f"model_{reason}")]
+    assert (line.levelname, line.exc_info) == ("WARNING", None)
+
+
+def test_limit_says_when_it_ends(play, provider, caplog):
+    """Midnight in UTC is one in the morning in Rome."""
+    reset = datetime(2099, 1, 1, tzinfo=UTC).timestamp() * 1000
+    model, _ = provider(refused(429, headers={"X-RateLimit-Reset": str(int(reset))}))
+    sent, (line,) = fail(play, model, caplog)
+    assert sent == [
+        "🚦 Ho raggiunto il limite di richieste al modello. Riprova dopo le 01:00 del 01/01/2099."
+    ]
+    assert (line.levelname, line.exc_info) == ("WARNING", None)
+
+
+@pytest.mark.parametrize(
+    ("reset", "text"),
+    [
+        (datetime(2026, 12, 26, 12, 30, tzinfo=UTC), "13:30"),
+        (datetime(2026, 12, 26, 12, 30, 1, tzinfo=UTC), "13:31"),  # never too early
+        (datetime(2026, 12, 26, 23, 0, tzinfo=UTC), "00:00 del 27/12/2026"),
+    ],
+)
+def test_end_of_a_limit_names_the_day_only_when_it_is_another(settings, reset, text):
+    assert _format_reset(settings, reset, now=NOW) == text
+
+
+def test_unexpected_failure_keeps_its_traceback(play, texts, caplog):
+    sent, (line,) = fail(play, ScriptedModel(RuntimeError("surprise")), caplog)
+    assert sent == [texts.error]
+    assert line.levelname == "ERROR"
+    assert line.exc_info
+
+
+def test_failure_message_arrives_later(play, texts, no_wait):
+    chat = FakeChat(ANNA)
+    chat.failures = [TimedOut()]
+
+    async def scenario(bot):
+        error = SimpleNamespace(error=ModelFailure("slow", "detail"), **vars(CONTEXT))
+        await bot.on_error(written(chat, ANNA, "ciao"), error)
+        assert chat.texts == []
+        await asyncio.sleep(0.05)
+
+    play(ScriptedModel(), scenario)
+    assert chat.texts == [texts.model_slow]
+
+
+@pytest.mark.parametrize(
+    ("error", "level", "has_traceback"),
+    [
+        (NetworkError("httpx.ConnectError: secret"), "WARNING", False),
+        (Conflict("two bots"), "ERROR", False),
+        (BadRequest("wrong button"), "ERROR", True),
+    ],
+)
+def test_failure_while_waiting_for_messages(play, caplog, error, level, has_traceback):
+    async def scenario(bot):
+        await bot.on_error(None, SimpleNamespace(error=error))
+
+    play(ScriptedModel(), scenario)
+    (line,) = caplog.records
+    assert (line.levelname, bool(line.exc_info)) == (level, has_traceback)
+    assert "secret" not in line.getMessage()
+
+
+def test_typing_is_shown_until_the_answer(play, monkeypatch):
+    monkeypatch.setattr("expense_bot.telegram.TYPING_SECONDS", 0.02)
+    chat = FakeChat(ANNA)
+
+    async def slow():
+        await asyncio.sleep(0.1)
+        return "eccomi"
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "ciao"), None)
+        count = len(chat.actions)
+        await asyncio.sleep(0.05)
+        assert len(chat.actions) == count >= 3
+
+    play(ScriptedModel(slow), scenario)
+    assert set(chat.actions) == {"typing"}
+    assert chat.texts == ["eccomi"]
+
+
+def test_connection_is_tried_again():
+    """The server starts listening only after the first attempt was refused."""
+
+    async def answer(_, writer):
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        await writer.drain()
+        writer.close()
+
+    async def run():
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        async with build_request() as request:
+            sending = asyncio.create_task(request.do_request(f"http://127.0.0.1:{port}", "GET"))
+            await asyncio.sleep(0.2)
+            async with await asyncio.start_server(answer, "127.0.0.1", port):
+                assert await sending == (200, b"ok")
+
+    asyncio.run(run())
 
 
 def test_long_reply_split_without_parse_mode(play):

@@ -1,10 +1,12 @@
 """The agent, and the conversation that Telegram talks to."""
 
+import asyncio
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 from langchain.agents import create_agent
+from langchain.agents.middleware.model_call_limit import ModelCallLimitExceededError
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
@@ -14,7 +16,13 @@ from sqlalchemy import Engine
 
 from expense_bot.config import Settings, Texts
 from expense_bot.db import SHARED
-from expense_bot.middleware import CANCELLED, INTERRUPTED, build_middleware, is_cancelled
+from expense_bot.middleware import (
+    CANCELLED,
+    INTERRUPTED,
+    ModelFailure,
+    build_middleware,
+    is_cancelled,
+)
 from expense_bot.tools import ChatContext, build_tools
 
 Outcome = Literal["saved", "cancelled", "failed"]
@@ -104,6 +112,7 @@ class Conversation:
         self._saver = saver
         self._error = texts.error
         self._uncertain: set[str] = set()  # open cards that may already be saved
+        self._limits = settings.model
         self._chat_ids = (
             settings.telegram.group_id,
             settings.people.reference.id,
@@ -231,9 +240,16 @@ class Conversation:
         self, ctx: ChatContext, step: Any, durability: Literal["sync", "exit"]
     ) -> list[AnyMessage]:
         """Run the agent. "sync" stores every step, so a restart cannot repeat a save."""
-        result = await self._agent.ainvoke(
-            step, _build_run_config(ctx.chat_id), context=ctx, durability=durability
-        )
+        deadline = asyncio.get_running_loop().time() + self._limits.timeout_seconds
+        try:
+            result = await self._agent.ainvoke(
+                step,
+                _build_run_config(ctx.chat_id),
+                context=replace(ctx, deadline=deadline),
+                durability=durability,
+            )
+        except ModelCallLimitExceededError as error:
+            raise ModelFailure("too_long", f"more than {self._limits.max_calls} calls") from error
         return result["messages"]
 
 

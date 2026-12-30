@@ -1,11 +1,14 @@
 """Middleware of the agent: history, prompt, tools of the chat, limits and approval."""
 
 import asyncio
+import json
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
-from typing import Any, cast
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, cast
 
+import httpx
 from langchain.agents import AgentState
 from langchain.agents.middleware import (
     AgentMiddleware,
@@ -13,6 +16,7 @@ from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
     ModelRequest,
     ModelResponse,
+    ModelRetryMiddleware,
     ToolErrorMiddleware,
     before_agent,
     before_model,
@@ -36,7 +40,86 @@ from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidCallError, check_
 CANCELLED = "Cancelled by the user. Nothing was saved."
 INTERRUPTED = "Interrupted. Check with query_expenses whether it was saved."
 
+RETRY_DELAY_SECONDS = 1.0  # doubles at the second attempt
+
+Reason = Literal["slow", "busy", "limit", "credit", "refused", "setup", "too_long"]
+
 logger = logging.getLogger(__name__)
+
+
+class ModelFailure(Exception):
+    """A failure of the model that we expect, so it needs no traceback.
+
+    Parameters
+    ----------
+    reason : Reason
+        What the person is told.
+    detail : str
+        What the log says. Never contains the message of the provider, which can quote people.
+    reset : datetime or None
+        When the limit ends, for the reason "limit".
+    """
+
+    def __init__(self, reason: Reason, detail: str, reset: datetime | None = None) -> None:
+        super().__init__(f"{reason}: {detail}")
+        self.reason: Reason = reason
+        self.reset = reset
+
+
+def _read_error(error: Exception) -> dict[str, Any]:
+    """Return what OpenRouter says about an error, or nothing when it cannot be read."""
+    with suppress(ValueError, TypeError, KeyError):
+        details = json.loads(getattr(error, "body", ""))["error"]
+        if isinstance(details, dict):
+            return details
+    return {}
+
+
+def _name_failure(error: Exception) -> ModelFailure | None:
+    """Recognize a failure we expect. Any other gives None, and keeps its traceback."""
+    if isinstance(error, httpx.TransportError):
+        return ModelFailure("busy", type(error).__name__)
+    status = getattr(error, "status_code", None)
+    details = _read_error(error)
+    # An error that comes while the model is answering has status 200, and its code inside.
+    code = details.get("code") if status == 200 else status
+    spending_limit = (details.get("metadata") or {}).get("limit_source")
+    # Paid requests that are still running can use up a small credit for a moment.
+    if code == 402 and spending_limit == "openrouter_in_flight_budget":
+        return ModelFailure("busy", "402, too many requests at once for the credit")
+    if code == 402 or (code == 403 and spending_limit):
+        return ModelFailure("credit", str(code))
+    # Moderation, or a key without permission.
+    if code == 403:
+        return ModelFailure("refused", str(code))
+    if code in (401, 404):
+        return ModelFailure("setup", str(code))
+    # Only limits of the account say when they end, in milliseconds. Those of a provider do not.
+    if code == 429:
+        reset = getattr(error, "headers", {}).get("X-RateLimit-Reset", "")
+        if reset.isdigit():
+            return ModelFailure("limit", "429", datetime.fromtimestamp(int(reset) / 1000, UTC))
+    if code in (408, 429) or status == 200:
+        return ModelFailure("busy", str(code or "unreadable answer"))
+    return None
+
+
+def _is_busy(error: Exception) -> bool:
+    return isinstance(error, ModelFailure) and error.reason == "busy"
+
+
+@wrap_model_call
+async def name_failures(
+    request: ModelRequest[ChatContext],
+    handler: Callable[[ModelRequest[ChatContext]], Awaitable[ModelResponse]],
+) -> ModelResponse:
+    """Turn the failures we expect into a ModelFailure."""
+    try:
+        return await handler(request)
+    except Exception as error:
+        if failure := _name_failure(error):
+            raise failure from error
+        raise
 
 
 def is_cancelled(result: ToolMessage) -> bool:
@@ -104,7 +187,8 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
     Returns
     -------
     list[AgentMiddleware]
-        Validation comes before approval, so nobody sees a card with invalid values.
+        Validation comes before approval, so nobody sees a card with invalid values. The time
+        limit comes before the retries, so it covers them all.
     """
 
     # Once per message, not before every model call, so a long turn is never cut.
@@ -128,8 +212,14 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         request: ModelRequest[ChatContext],
         handler: Callable[[ModelRequest[ChatContext]], Awaitable[ModelResponse]],
     ) -> ModelResponse:
-        async with asyncio.timeout(settings.model.timeout_seconds):
-            return await handler(request)
+        # One deadline for the whole message. Tools are never interrupted, because nobody would
+        # know whether a write was saved.
+        try:
+            async with asyncio.timeout_at(request.runtime.context.deadline):
+                return await handler(request)
+        except TimeoutError as error:
+            seconds = settings.model.timeout_seconds
+            raise ModelFailure("slow", f"no answer in {seconds} s") from error
 
     @wrap_tool_call
     async def validate(
@@ -154,6 +244,13 @@ def build_middleware(engine: Engine, settings: Settings) -> list[AgentMiddleware
         offer_allowed_tools,
         ModelCallLimitMiddleware(run_limit=settings.model.max_calls, exit_behavior="error"),
         limit_time,
+        ModelRetryMiddleware(
+            max_retries=2,
+            retry_on=_is_busy,
+            on_failure="error",
+            initial_delay=RETRY_DELAY_SECONDS,
+        ),
+        name_failures,
         ToolErrorMiddleware(_explain_error),
         validate,
         HumanInTheLoopMiddleware(

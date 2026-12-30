@@ -15,6 +15,14 @@ unknown_outcome: "⚠️ Non so se è stata salvata. Controlla le ultime spese e
 partial: "{card}\n\nQuesta scheda è a posto, ma non sono riuscito a completare la risposta."
 missing_cards: "{card}\n\nQuesta scheda è a posto, ma forse non ti ho mostrato tutte le altre. Decidi quelle che vedi, poi riscrivi ciò che manca."
 error: "Qualcosa è andato storto. Riprova tra poco."
+# When the model fails.
+model_slow: "⏳ Il modello non ha risposto in tempo. Riprova tra qualche minuto."
+model_busy: "🚦 Il modello è troppo occupato. Riprova tra qualche minuto."
+model_limit: "🚦 Ho raggiunto il limite di richieste al modello. Riprova dopo le {time}."
+model_credit: "💳 Il credito su OpenRouter è finito, o è stato raggiunto il limite di spesa. Riprovare non serve finché non viene aumentato."
+model_refused: "🚫 Il modello ha rifiutato la richiesta. Prova a scriverla in un altro modo. Se succede ancora, va controllata la configurazione del bot."
+model_setup: "🔧 Il modello non è disponibile e riprovare non serve: va controllata la configurazione del bot."
+model_too_long: "🧩 Non sono riuscito a completare la richiesta. Prova con una domanda più semplice."
 too_long: "Messaggio troppo lungo (massimo {max} caratteri)."
 # The report of the group.
 shared_report_name: "spese_condivise_{since}_{until}.xlsx"

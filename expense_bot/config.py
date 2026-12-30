@@ -227,6 +227,13 @@ class Texts(BaseModel):
     partial: str
     missing_cards: str
     error: str
+    model_slow: str
+    model_busy: str
+    model_limit: str
+    model_credit: str
+    model_refused: str
+    model_setup: str
+    model_too_long: str
     too_long: str
     shared_report_name: str
     shared_report_headers: list[str] = Field(min_length=12, max_length=12)

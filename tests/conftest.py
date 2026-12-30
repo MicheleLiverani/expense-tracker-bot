@@ -6,11 +6,13 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import httpx
+import openrouter
 import pytest
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy.orm import Session
 
-from expense_bot.agent import Conversation
+from expense_bot.agent import Conversation, build_model
 from expense_bot.config import REFERENCE, Settings, load_texts
 from expense_bot.db import Expense, Subcategory, find_by_name, init_db, make_engine
 
@@ -95,6 +97,30 @@ def lose_results(monkeypatch):
             yield
 
     return _lose_results
+
+
+@pytest.fixture
+def provider(settings, monkeypatch):
+    """Build the real OpenRouter model on a fake server, which gives one response per request."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "key")
+    monkeypatch.setattr("expense_bot.middleware.RETRY_DELAY_SECONDS", 0)
+
+    def _provider(*responses):
+        waiting = list(responses)
+
+        def respond(_):
+            response = waiting.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        model = build_model(settings)
+        router = openrouter.OpenRouter(api_key="key", async_client=client)
+        monkeypatch.setattr(model, "client", router)
+        return model, waiting
+
+    return _provider
 
 
 @pytest.fixture

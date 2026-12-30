@@ -3,11 +3,13 @@
 import asyncio
 import logging
 import shutil
-from contextlib import AsyncExitStack, suppress
-from datetime import UTC, date, datetime
+from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from datetime import UTC, date, datetime, timedelta
 from itertools import batched
 from typing import Any
 
+import httpx
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy import Engine
 from telegram import (
@@ -18,8 +20,8 @@ from telegram import (
     Message,
     Update,
 )
-from telegram.constants import MessageLimit
-from telegram.error import TelegramError
+from telegram.constants import ChatAction, MessageLimit
+from telegram.error import BadRequest, Conflict, NetworkError, TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -27,11 +29,13 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from telegram.request import HTTPXRequest
 
 from expense_bot.agent import Conversation, Turn, build_model
 from expense_bot.cards import render_card
 from expense_bot.config import Settings, Texts, load_texts
 from expense_bot.db import PERSONAL, SHARED, make_engine
+from expense_bot.middleware import ModelFailure
 from expense_bot.tools import ChatContext
 
 logger = logging.getLogger(__name__)
@@ -40,6 +44,7 @@ message_filter = filters.UpdateType.MESSAGE & filters.TEXT
 SAVE = "s"
 CANCEL = "c"
 RESEND_DELAYS = (5, 10)  # seconds to wait before each new attempt
+TYPING_SECONDS = 4  # Telegram hides "typing" after 5
 
 
 def create_chat_context(
@@ -118,16 +123,9 @@ class Bot:
         if len(message.text) > limit:
             await chat.send_message(self._texts.too_long.format(max=limit))
             return
-        for card in await self._conversation.cancel_open_cards(ctx):
-            # A card with an unknown outcome is still open, but it may be saved: keep its mark.
-            self._marks.setdefault(card.id, self._texts.cancelled)
-            # Take the Telegram message that shows the card. After a restart there is none.
-            if sent := self._card_messages.pop(card.id, None):
-                # Mark it as cancelled, which also removes its buttons. If Telegram refuses the
-                # edit, go on: the card is cancelled anyway.
-                with suppress(TelegramError):
-                    await sent.edit_text(f"{sent.text}\n\n{self._texts.cancelled}")
-        turn = await self._conversation.answer_message(ctx, message.text)
+        async with _show_typing(chat):
+            await self._cancel_open_cards(ctx)
+            turn = await self._conversation.answer_message(ctx, message.text)
         await self._send_turn(chat, ctx, turn)
 
     async def on_tap(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -150,11 +148,12 @@ class Bot:
                 await query.edit_message_text(_add_mark(query, mark))
             return
         try:
-            result = await self._conversation.decide_card(ctx, card_id, approve=action == SAVE)
-        except Exception:
+            async with _show_typing(chat):
+                result = await self._conversation.decide_card(ctx, card_id, approve=action == SAVE)
+        except Exception as error:
             if action != SAVE:
-                raise  # nothing was saved, so the general error is right
-            logger.exception("Nobody knows whether a card was saved")
+                raise  # nothing was saved, so the person can try again
+            _log_failure(error, ctx)
             await self._show_outcome(chat, query, card_id, self._texts.unknown_outcome, context)
             return
         # Telegram refuses answers to old taps. The decision counts anyway.
@@ -176,10 +175,10 @@ class Bot:
             if turn.failure:
                 raise turn.failure
             await self._send_turn(chat, ctx, turn)
-        except Exception:
-            logger.exception("The answer after a decision failed")
+        except Exception as error:
+            _log_failure(error, ctx)
             if outcome == "failed":
-                text = self._texts.error
+                text = self._explain(error)
             else:
                 template = self._texts.missing_cards if turn.cards else self._texts.partial
                 text = template.format(card=_add_mark(query, mark))
@@ -187,12 +186,13 @@ class Bot:
 
     async def on_error(self, update: object, context: Any) -> None:
         """Log a failure, and tell the person when there is one."""
-        logger.error("Update failed", exc_info=context.error)
-        if update is None:
+        allowed = self._get_allowed_chat(update) if update else None
+        if allowed is None:
+            _log_failure(context.error)
             return
-        if allowed := self._get_allowed_chat(update):
-            chat, _ = allowed
-            await chat.send_message(self._texts.error)
+        chat, ctx = allowed
+        _log_failure(context.error, ctx)
+        await self._send_surely(chat, self._explain(context.error), context)
 
     def _get_allowed_chat(self, update: Any) -> tuple[Chat, ChatContext] | None:
         """Return the chat and its context, or None if this person or chat is not allowed."""
@@ -209,6 +209,27 @@ class Bot:
             logger.info("Refused user %s in chat %s", user.id, chat.id)
             return None
         return chat, ctx
+
+    def _explain(self, error: Exception) -> str:
+        """Say what happened and what to do next."""
+        if not isinstance(error, ModelFailure):
+            return self._texts.error
+        if error.reset:
+            time = _format_reset(self._settings, error.reset, datetime.now(UTC))
+            return self._texts.model_limit.format(time=time)
+        return getattr(self._texts, f"model_{error.reason}")
+
+    async def _cancel_open_cards(self, ctx: ChatContext) -> None:
+        """Cancel the open cards of a chat, and mark them."""
+        for card in await self._conversation.cancel_open_cards(ctx):
+            # A card with an unknown outcome is still open, but it may be saved: keep its mark.
+            self._marks.setdefault(card.id, self._texts.cancelled)
+            # Take the Telegram message that shows the card. After a restart there is none.
+            if sent := self._card_messages.pop(card.id, None):
+                # Mark it as cancelled, which also removes its buttons. If Telegram refuses the
+                # edit, go on: the card is cancelled anyway.
+                with suppress(TelegramError):
+                    await sent.edit_text(f"{sent.text}\n\n{self._texts.cancelled}")
 
     async def _show_outcome(
         self,
@@ -256,6 +277,50 @@ class Bot:
             )
 
 
+def _log_failure(error: Exception, ctx: ChatContext | None = None) -> None:
+    """Log one line for a failure we expect, and the full traceback for any other."""
+    match error:
+        case ModelFailure():
+            needs_a_person = error.reason in ("credit", "refused", "setup")
+            level = logging.ERROR if needs_a_person else logging.WARNING
+            logger.log(level, "Model %s (chat %s)", error, ctx.kind if ctx else "unknown")
+        case Conflict():
+            logger.error("Another bot is running with the same token")
+        # Telegram's library counts a request that Telegram refuses as a network error.
+        case NetworkError() if not isinstance(error, BadRequest):
+            cause = type(error.__cause__ or error).__name__
+            logger.warning("Telegram not reachable: %s", cause)
+        case _:
+            logger.error("Update failed", exc_info=error)
+
+
+def _format_reset(settings: Settings, reset: datetime, now: datetime) -> str:
+    """Write when a limit ends, with the date if it is not today."""
+    locale = settings.locale
+    # The seconds are not shown, so round up: trying again too early fails.
+    moment = (reset + timedelta(seconds=59)).astimezone(locale.timezone)
+    if moment.date() == locale.get_local_day(now):
+        return f"{moment:%H:%M}"
+    return f"{moment:%H:%M} del {moment.strftime(locale.date_format)}"
+
+
+@asynccontextmanager
+async def _show_typing(chat: Chat) -> AsyncGenerator[None]:
+    """Show that the bot is working, until the block ends."""
+    task = asyncio.create_task(_repeat_typing(chat))
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+async def _repeat_typing(chat: Chat) -> None:
+    while True:
+        with suppress(TelegramError):
+            await chat.send_action(ChatAction.TYPING)
+        await asyncio.sleep(TYPING_SECONDS)
+
+
 def _add_mark(query: CallbackQuery, mark: str) -> str:
     """Return the text of the tapped card and its outcome. Telegram leaves out old cards."""
     text = getattr(query.message, "text", None)
@@ -270,6 +335,17 @@ async def _send_later(chat: Chat, text: str) -> None:
             await chat.send_message(text)
             return
     logger.warning("Telegram not reachable: a message was not delivered")
+
+
+def build_request() -> HTTPXRequest:
+    """Build a client for Telegram that repeats connections that never opened.
+
+    Returns
+    -------
+    HTTPXRequest
+        A message cannot arrive twice, because only the connection is repeated.
+    """
+    return HTTPXRequest(httpx_kwargs={"transport": httpx.AsyncHTTPTransport(retries=3)})
 
 
 def main() -> None:
@@ -301,7 +377,15 @@ def main() -> None:
         await resources.aclose()
 
     token = settings.telegram.bot_token.get_secret_value()
-    application = Application.builder().token(token).post_init(start).post_shutdown(stop).build()
+    application = (
+        Application.builder()
+        .token(token)
+        .request(build_request())
+        .get_updates_request(build_request())
+        .post_init(start)
+        .post_shutdown(stop)
+        .build()
+    )
     application.run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY])
 
 
