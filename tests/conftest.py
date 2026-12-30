@@ -12,9 +12,11 @@ import pytest
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from sqlalchemy.orm import Session
 
-from expense_bot.agent import Conversation, build_model
+from expense_bot.agent import build_agent, build_model
 from expense_bot.config import REFERENCE, Settings, load_texts
 from expense_bot.db import Expense, Subcategory, find_by_name, init_db, make_engine
+from expense_bot.telegram import Bot
+from tests.fakes import Phone
 
 CONFIG_DIR = Path(__file__).parent.parent / "config"
 
@@ -70,30 +72,42 @@ def engine(settings, seeded_db):
 
 
 @pytest.fixture
-def talk(engine, settings, texts):
-    """Run an async scenario against a Conversation stored in the test's data folder."""
+def play(engine, settings, texts):
+    """Run an async scenario against a Bot that stores its chats in the test's data folder."""
 
-    def _talk(model, scenario, settings=settings):
+    def _play(model, scenario, settings=settings):
         async def run():
             path = str(settings.app.conversations_db)
             async with AsyncSqliteSaver.from_conn_string(path) as saver:
-                return await scenario(Conversation(engine, settings, texts, model, saver))
+                agent = build_agent(engine, settings, texts, model, saver)
+                return await scenario(Bot(engine, settings, texts, agent))
 
         return asyncio.run(run())
+
+    return _play
+
+
+@pytest.fixture
+def talk(play):
+    """Run an async scenario against a Phone, to write and tap like a person."""
+
+    def _talk(model, scenario, **options):
+        return play(model, lambda bot: scenario(Phone(bot)), **options)
 
     return _talk
 
 
 @pytest.fixture
 def lose_results(monkeypatch):
-    """Make a Conversation unable to store what a tool did, as when the disk is full."""
+    """Make a Bot unable to store what a tool did, as when the disk is full."""
 
     @contextmanager
-    def _lose_results(conversation):
+    def _lose_results(bot):
+        saver = bot._agent.checkpointer
         broken = AsyncMock(side_effect=OSError("disk full"))
         with monkeypatch.context() as patch:
-            patch.setattr(conversation._saver, "aput", broken)
-            patch.setattr(conversation._saver, "aput_writes", broken)
+            patch.setattr(saver, "aput", broken)
+            patch.setattr(saver, "aput_writes", broken)
             yield
 
     return _lose_results

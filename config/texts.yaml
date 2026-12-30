@@ -23,6 +23,7 @@ model_credit: "💳 Il credito su OpenRouter è finito, o è stato raggiunto il 
 model_refused: "🚫 Il modello ha rifiutato la richiesta. Prova a scriverla in un altro modo. Se succede ancora, va controllata la configurazione del bot."
 model_setup: "🔧 Il modello non è disponibile e riprovare non serve: va controllata la configurazione del bot."
 model_too_long: "🧩 Non sono riuscito a completare la richiesta. Prova con una domanda più semplice."
+model_empty: "🤷 Il modello non ha dato una risposta. Prova a riscrivere il messaggio."
 too_long: "Messaggio troppo lungo (massimo {max} caratteri)."
 # The report of the group.
 shared_report_name: "spese_condivise_{since}_{until}.xlsx"

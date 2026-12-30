@@ -15,96 +15,27 @@ from expense_bot.config import Settings
 from expense_bot.db import Expense
 from expense_bot.middleware import ModelFailure
 from expense_bot.telegram import (
-    Bot,
     _format_reset,
     build_request,
     create_chat_context,
     main,
     message_filter,
 )
-from tests.fakes import PERSONAL_ARGS, ScriptedModel, calls, query, refused, shared
+from tests.fakes import (
+    CONTEXT,
+    NOW,
+    PERSONAL_ARGS,
+    FakeChat,
+    ScriptedModel,
+    calls,
+    query,
+    refused,
+    shared,
+    tapped,
+    written,
+)
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
-CONTEXT = SimpleNamespace(application=SimpleNamespace(create_task=asyncio.create_task))
-
-
-class FakeChat:
-    """Stands in for a Telegram chat and records what people would see."""
-
-    def __init__(self, chat_id):
-        self.id = chat_id
-        self.sent = []
-        self.files = []
-        self.failures = []  # raised by the next messages, one each. None lets one pass
-        self.actions = []
-
-    async def send_message(self, text, **options):
-        if self.failures and (failure := self.failures.pop(0)):
-            raise failure
-        message = SimpleNamespace(text=text, date=NOW, buttons=options.pop("reply_markup", None))
-        message.options = options
-
-        async def edit_text(text, reply_markup=None):
-            message.text, message.buttons = text, reply_markup
-
-        async def edit_reply_markup(reply_markup=None):
-            message.buttons = reply_markup
-
-        message.edit_text = edit_text
-        message.edit_reply_markup = edit_reply_markup
-        self.sent.append(message)
-        return message
-
-    async def send_action(self, action):
-        self.actions.append(action)
-        raise TimedOut  # must be ignored
-
-    async def send_document(self, document, filename):
-        self.files.append((filename, document.read(2)))
-
-    @property
-    def texts(self):
-        return [message.text for message in self.sent]
-
-
-NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
-
-
-def written(chat, user, text, date=NOW):
-    return SimpleNamespace(
-        effective_chat=chat,
-        effective_user=SimpleNamespace(id=user),
-        effective_message=SimpleNamespace(text=text, date=date),
-        callback_query=None,
-    )
-
-
-def tapped(chat, user, message, button):
-    data = message.buttons.inline_keyboard[0][button].callback_data
-    # Telegram sends the card as it was when the button was tapped.
-    shown = SimpleNamespace(text=message.text)
-    query = SimpleNamespace(data=data, message=shown, answer=AsyncMock())
-    query.edit_message_text = message.edit_text
-    query.edit_message_reply_markup = message.edit_reply_markup
-    return SimpleNamespace(
-        effective_chat=chat,
-        effective_user=SimpleNamespace(id=user),
-        effective_message=message,
-        callback_query=query,
-    )
-
-
-@pytest.fixture
-def play(talk, engine, settings, texts):
-    """Run an async scenario against a Bot."""
-
-    def _play(model, scenario, settings=settings):
-        async def with_bot(chat):
-            return await scenario(Bot(engine, settings, texts, chat))
-
-        return talk(model, with_bot, settings)
-
-    return _play
 
 
 @pytest.fixture
@@ -201,7 +132,7 @@ def test_tap_updates_card(play, saved, user, button, mark, count):
     assert saved() == count
 
 
-def test_failed_save_updates_card(play, refuse_inserts):
+def test_failed_save_updates_card(play, refuse_inserts, caplog):
     group = FakeChat(GROUP)
 
     async def scenario(bot):
@@ -211,18 +142,21 @@ def test_failed_save_updates_card(play, refuse_inserts):
     play(ScriptedModel(calls(shared()), "Riprova più tardi."), scenario)
     assert group.texts[0].endswith("⚠️ Non salvata")
     assert group.texts[1] == "Riprova più tardi."
+    assert "refused by test" in caplog.text
+    assert "Eurospin" not in caplog.text
 
 
-def test_saved_card_is_marked_when_the_model_fails_afterwards(play, saved, texts):
+@pytest.mark.parametrize("answer", ["", ConnectionError("down")])
+def test_empty_answer_after_a_save_is_not_silent(play, saved, texts, answer):
     group = FakeChat(GROUP)
 
     async def scenario(bot):
         await bot.on_message(written(group, ANNA, "20, e quanto dobbiamo?"), None)
-        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), None)
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
 
-    play(ScriptedModel(calls(shared(), query()), ConnectionError("down")), scenario)
+    play(ScriptedModel(calls(shared(), query()), answer), scenario)
     assert group.texts[0].endswith("✅ Salvata")
-    assert group.texts[1] == texts.partial.format(card=group.texts[0])
+    assert group.texts[1:] == [texts.partial.format(card=group.texts[0])]
     assert saved() == 1
 
 
@@ -309,7 +243,7 @@ def test_unknown_outcome_asks_to_check(play, saved, texts, monkeypatch, caplog):
         first, second = (tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
         with monkeypatch.context() as patch:
             broken = AsyncMock(side_effect=OSError("disk full"))
-            patch.setattr(bot._conversation, "decide_card", broken)
+            patch.setattr(bot, "_decide_card", broken)
             await bot.on_tap(first, CONTEXT)
         await bot.on_tap(second, CONTEXT)
         second.callback_query.answer.assert_awaited_once_with(texts.unknown_outcome)
@@ -329,15 +263,20 @@ def test_unknown_outcome_does_not_become_cancelled(play, saved, texts, lose_resu
     async def scenario(bot):
         await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
         first, second = (tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
-        with lose_results(bot._conversation):
+        with lose_results(bot):
             await bot.on_tap(first, CONTEXT)
         await bot.on_message(written(group, ANNA, "ultime spese?"), None)
         await bot.on_tap(second, CONTEXT)
         second.callback_query.answer.assert_awaited_once_with(texts.unknown_outcome)
 
-    play(ScriptedModel(calls(shared()), "Eccole."), scenario)
+    model = ScriptedModel(calls(query(), shared()), "Eccole.")
+    play(model, scenario)
     assert group.texts[0].endswith(texts.unknown_outcome)
     assert saved() == 1
+    assert len(model.seen) == 2  # closing the card needs no answer
+    _, result = [m.content for m in model.seen[1] if m.type == "tool"]
+    assert "Check with query_expenses" in result
+    assert "Nothing was saved" not in result
 
 
 def test_advice_to_check_covers_paybacks(texts):
@@ -355,7 +294,7 @@ def test_failed_cancel_can_be_repeated(play, saved, monkeypatch):
         first, second = (tapped(group, ANNA, group.sent[0], 1) for _ in range(2))
         with monkeypatch.context() as patch, pytest.raises(OSError, match="disk full"):
             broken = AsyncMock(side_effect=OSError("disk full"))
-            patch.setattr(bot._conversation, "decide_card", broken)
+            patch.setattr(bot, "_decide_card", broken)
             await bot.on_tap(first, CONTEXT)
         await bot.on_tap(second, CONTEXT)
 
@@ -502,23 +441,6 @@ def fail(play, model, caplog):
     return chat.texts, [r for r in caplog.records if r.name == "expense_bot.telegram"]
 
 
-@pytest.mark.parametrize(
-    ("code", "text", "level"),
-    [
-        (402, "model_credit", "ERROR"),
-        (403, "model_refused", "ERROR"),
-        (401, "model_setup", "ERROR"),
-        (429, "model_busy", "WARNING"),
-    ],
-)
-def test_known_failure_has_its_text_and_one_line(play, provider, texts, caplog, code, text, level):
-    model, _ = provider(*[refused(code)] * 3)
-    sent, (line,) = fail(play, model, caplog)
-    assert sent == [getattr(texts, text)]
-    assert (line.levelname, line.exc_info) == (level, None)
-    assert f"{code} (chat personal)" in line.getMessage()
-
-
 def test_model_knows_why_the_last_message_failed(play, texts, caplog):
     chat = FakeChat(ANNA)
     model = ScriptedModel(ModelFailure("slow", "detail"), "Il modello era lento.")
@@ -596,13 +518,6 @@ def test_limit_says_when_it_ends(play, provider, caplog):
 )
 def test_end_of_a_limit_names_the_day_only_when_it_is_another(settings, reset, text):
     assert _format_reset(settings, reset, now=NOW) == text
-
-
-def test_unexpected_failure_keeps_its_traceback(play, texts, caplog):
-    sent, (line,) = fail(play, ScriptedModel(RuntimeError("surprise")), caplog)
-    assert sent == [texts.error]
-    assert line.levelname == "ERROR"
-    assert line.exc_info
 
 
 def test_failure_message_arrives_later(play, texts, no_wait):

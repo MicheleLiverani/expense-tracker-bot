@@ -27,14 +27,16 @@ the bot and `expense_bot.admin` (sqladmin page), which share `expenses.db` in WA
 the image's default command.
 
 **Path of a message.** `telegram.py` checks the sender and chat, and builds a `ChatContext` (chat,
-kind, sender, day). `Conversation` in `agent.py` runs the agent and returns a `Turn` (reply, cards,
-report files). `cards.py` draws the cards. The model never sets the context: the chat decides whether
+kind, sender, day). `run_agent` in `agent.py` runs the LangChain agent and returns LangGraph's
+`GraphOutput`: the messages of the chat and its open interrupts. `Bot` sends the files, the reply and
+the cards, which `cards.py` draws. The model never sets the context: the chat decides whether
 an expense is shared (group) or personal (private chat), and personal expenses belong to the sender.
 
 **Cards are LangGraph interrupts.** An open card has no table of its own: it is a pending
 `HumanInTheLoopMiddleware` interrupt in the checkpointer (`conversations.db`, one thread per chat),
 so it survives a restart. Tapping a button resumes the graph. A new message first cancels the open
-cards of its chat. Decisions run with `durability="sync"` so a restart cannot save twice.
+cards of its chat. Decisions run with `durability="sync"` so a restart cannot save twice. The model
+runs again only when every card of its last answer is decided.
 
 **Middleware order matters** (`build_middleware`). `validate` comes before the approval middleware, so
 nobody sees a card with invalid values, and the card shows exactly the arguments that will be saved.
@@ -46,7 +48,7 @@ with a reason. `telegram.py` picks the text (`model_<reason>` in `texts.yaml`) a
 other exception must keep its traceback, so add to the known ones explicitly. Only `busy` is retried,
 inside the deadline of the whole message (`ChatContext.deadline`), which never interrupts a tool.
 After a tap on save, never tell the person to try again unless the save failed. What the person reads
-instead of an answer goes in the history before their next message (`record_reply`), so the model knows
+instead of an answer goes in the history before their next message (`_unanswered`), so the model knows
 why the request failed. It waits in memory, so a restart loses it.
 
 **Tools per chat.** `WRITE_TOOLS_BY_KIND` and `READ_TOOLS_BY_KIND` in `tools.py` are the allowlist.
@@ -98,6 +100,7 @@ a column change reaches the model by itself, but the explanations in `config/pro
 ## Tests
 
 `tests/fakes.py` has `ScriptedModel`, which plays back a list of answers (text, tool calls, exceptions)
-and fails on a history that real providers would refuse. The `talk` fixture runs an async scenario
-against a real `Conversation` on temporary SQLite files. Tests use the real `config/` folder, so
+and fails on a history that real providers would refuse. Two fixtures run an async scenario on a real
+agent with temporary SQLite files: `play` gives the `Bot`, and `talk` a `Phone`, which writes and taps
+like a person. Tests use the real `config/` folder, so
 editing prompts, texts or seed categories can break them.

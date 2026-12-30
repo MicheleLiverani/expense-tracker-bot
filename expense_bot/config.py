@@ -234,6 +234,7 @@ class Texts(BaseModel):
     model_refused: str
     model_setup: str
     model_too_long: str
+    model_empty: str
     too_long: str
     shared_report_name: str
     shared_report_headers: list[str] = Field(min_length=12, max_length=12)

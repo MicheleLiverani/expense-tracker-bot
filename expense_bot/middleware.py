@@ -43,7 +43,7 @@ INTERRUPTED = "Interrupted. Check with query_expenses whether it was saved."
 
 RETRY_DELAY_SECONDS = 1.0  # doubles at the second attempt
 
-Reason = Literal["slow", "busy", "limit", "credit", "refused", "setup", "too_long"]
+Reason = Literal["slow", "busy", "limit", "credit", "refused", "setup", "too_long", "empty"]
 
 logger = logging.getLogger(__name__)
 

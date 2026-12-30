@@ -3,14 +3,18 @@
 import asyncio
 import logging
 import shutil
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched
+from pathlib import Path
 from typing import Any
 
 import httpx
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.types import Command, GraphOutput, Interrupt
 from sqlalchemy import Engine
 from telegram import (
     CallbackQuery,
@@ -31,11 +35,20 @@ from telegram.ext import (
 )
 from telegram.request import HTTPXRequest
 
-from expense_bot.agent import Conversation, Turn, build_model
+from expense_bot.agent import (
+    Agent,
+    Outcome,
+    build_agent,
+    build_model,
+    build_thread,
+    compact_storage,
+    find_outcome,
+    run_agent,
+)
 from expense_bot.cards import render_card
 from expense_bot.config import Settings, Texts, load_texts
 from expense_bot.db import PERSONAL, SHARED, make_engine
-from expense_bot.middleware import ModelFailure, check_prompts
+from expense_bot.middleware import CANCELLED, INTERRUPTED, ModelFailure, check_prompts
 from expense_bot.tools import ChatContext
 
 logger = logging.getLogger(__name__)
@@ -83,7 +96,7 @@ def create_chat_context(
 
 
 class Bot:
-    """Connect Telegram updates to the conversation.
+    """Connect Telegram updates to the agent.
 
     Updates from anyone but the two people, or from any other chat, are ignored. A new
     message cancels the cards still open in its chat.
@@ -96,19 +109,19 @@ class Bot:
         Gives the people, the group, the message limit and the timezone.
     texts : Texts
         Button labels, card marks and fixed replies.
-    conversation : Conversation
-        Answers messages, and saves or cancels cards.
+    agent : Agent
+        Answers messages. A card is one of its interrupts, which waits for a decision.
     """
 
-    def __init__(
-        self, engine: Engine, settings: Settings, texts: Texts, conversation: Conversation
-    ) -> None:
+    def __init__(self, engine: Engine, settings: Settings, texts: Texts, agent: Agent) -> None:
         self._engine = engine
         self._settings = settings
         self._texts = texts
-        self._conversation = conversation
+        self._agent = agent
         self._card_messages: dict[str, Message] = {}  # open cards, to mark them when superseded
-        self._marks: dict[str, str] = {}  # decided cards, to repeat the outcome on a second tap
+        # Decided cards, to repeat the outcome on a second tap. One that is still open may be saved.
+        self._marks: dict[str, str] = {}
+        self._unanswered: dict[int, str] = {}  # what each chat read when a request failed
 
     async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Cancel open cards, then answer a new message."""
@@ -123,10 +136,15 @@ class Bot:
         if len(message.text) > limit:
             await chat.send_message(self._texts.too_long.format(max=limit))
             return
+        content = f"{ctx.person}: {message.text}" if ctx.kind == SHARED else message.text
+        messages: list[AnyMessage] = [HumanMessage(content)]
         async with _show_typing(chat):
             await self._cancel_open_cards(ctx)
-            turn = await self._conversation.answer_message(ctx, message.text)
-        await self._send_turn(chat, ctx, turn)
+            # Without what the person read, the model would not know why the last request failed.
+            if told := self._unanswered.pop(ctx.chat_id, None):
+                messages.insert(0, AIMessage(told))
+            output = await run_agent(self._agent, self._settings, ctx, {"messages": messages})
+        await self._send_answer(chat, ctx, output)
 
     async def on_tap(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Save or cancel a card.
@@ -149,7 +167,7 @@ class Bot:
             return
         try:
             async with _show_typing(chat):
-                result = await self._conversation.decide_card(ctx, card_id, approve=action == SAVE)
+                decided = await self._decide_card(ctx, card_id, approve=action == SAVE)
         except Exception as error:
             if action != SAVE:
                 raise  # nothing was saved, so the person can try again
@@ -158,13 +176,13 @@ class Bot:
             return
         # Telegram refuses answers to old taps. The decision counts anyway.
         with suppress(TelegramError):
-            await query.answer(None if result else self._texts.already_decided)
+            await query.answer(None if decided else self._texts.already_decided)
         # Decided before a restart, so the outcome is no longer in memory.
-        if result is None:
+        if decided is None:
             with suppress(TelegramError):
                 await query.edit_message_reply_markup(None)
             return
-        outcome, turn = result
+        outcome, result = decided
         mark = {
             "saved": self._texts.saved,
             "cancelled": self._texts.cancelled,
@@ -172,19 +190,20 @@ class Bot:
         }[outcome]
         await self._show_outcome(chat, query, card_id, mark, context)
         try:
-            if turn.failure:
-                raise turn.failure
-            await self._send_turn(chat, ctx, turn)
+            if isinstance(result, Exception):
+                raise result
+            await self._send_answer(chat, ctx, result)
         except Exception as error:
             _log_failure(error, ctx)
             if outcome == "failed":
                 text = told = self._explain(error)
             else:
-                template = self._texts.missing_cards if turn.cards else self._texts.partial
+                has_cards = isinstance(result, GraphOutput) and result.interrupts
+                template = self._texts.missing_cards if has_cards else self._texts.partial
                 text = template.format(card=_add_mark(query, mark))
                 # The model knows the card already, and could learn to write "saved" by itself.
                 told = template.format(card="").strip()
-            self._conversation.record_reply(ctx, told)
+            self._unanswered[ctx.chat_id] = told
             await self._send_surely(chat, text, context)
 
     async def on_error(self, update: object, context: Any) -> None:
@@ -196,7 +215,7 @@ class Bot:
         chat, ctx = allowed
         _log_failure(context.error, ctx)
         text = self._explain(context.error)
-        self._conversation.record_reply(ctx, text)
+        self._unanswered[ctx.chat_id] = text
         await self._send_surely(chat, text, context)
 
     def _get_allowed_chat(self, update: Any) -> tuple[Chat, ChatContext] | None:
@@ -224,9 +243,59 @@ class Bot:
             return self._texts.model_limit.format(time=time)
         return getattr(self._texts, f"model_{error.reason}")
 
+    async def _get_open_cards(self, ctx: ChatContext) -> tuple[Interrupt, ...]:
+        """Return the cards of a chat that nobody has decided yet."""
+        return (await self._agent.aget_state(build_thread(ctx.chat_id))).interrupts
+
+    async def _decide_card(
+        self, ctx: ChatContext, card_id: str, approve: bool
+    ) -> tuple[Outcome, GraphOutput | Exception] | None:
+        """Save or cancel one card. None means that it is not open in this chat.
+
+        The outcome comes with the rest of the answer and the new cards, or with the reason why
+        they are missing.
+        """
+        open_before = {card.id: card for card in await self._get_open_cards(ctx)}
+        card = open_before.get(card_id)
+        if card is None:
+            return None
+        call_id = card.value["tool_call_id"]
+        try:
+            output = await self._decide(ctx, [card], approve)
+        except Exception as error:
+            # The card may be decided even if the model failed afterwards.
+            state = await self._agent.aget_state(build_thread(ctx.chat_id))
+            outcome = find_outcome(state.values["messages"], call_id)
+            if outcome is None:
+                raise
+            return outcome, error
+        new = tuple(card for card in output.interrupts if card.id not in open_before)
+        outcome = find_outcome(output.value["messages"], call_id) or "failed"
+        return outcome, replace(output, interrupts=new)
+
+    async def _decide(
+        self, ctx: ChatContext, cards: Sequence[Interrupt], approve: bool
+    ) -> GraphOutput:
+        """Continue the agent after the same decision on each card."""
+        decisions: dict[str, dict[str, str]] = {}
+        for card in cards:
+            if approve:
+                decisions[card.id] = {"type": "approve"}
+            # It may be saved. A rejection would tell the model that the person cancelled it.
+            elif card.id in self._marks:
+                decisions[card.id] = {"type": "respond", "message": INTERRUPTED}
+            else:
+                decisions[card.id] = {"type": "reject", "message": CANCELLED}
+        if not approve:
+            ctx = replace(ctx, cancelled=frozenset(card.value["tool_call_id"] for card in cards))
+        return await run_agent(self._agent, self._settings, ctx, Command(resume=decisions))
+
     async def _cancel_open_cards(self, ctx: ChatContext) -> None:
         """Cancel the open cards of a chat, and mark them."""
-        for card in await self._conversation.cancel_open_cards(ctx):
+        cards = await self._get_open_cards(ctx)
+        if cards:
+            await self._decide(ctx, cards, approve=False)
+        for card in cards:
             # A card with an unknown outcome is still open, but it may be saved: keep its mark.
             self._marks.setdefault(card.id, self._texts.cancelled)
             # Take the Telegram message that shows the card. After a restart there is none.
@@ -260,19 +329,31 @@ class Bot:
         except TelegramError:
             context.application.create_task(_send_later(chat, text))
 
-    async def _send_turn(self, chat: Chat, ctx: ChatContext, turn: Turn) -> None:
-        """Send the files, the answer and the new cards."""
+    async def _send_answer(self, chat: Chat, ctx: ChatContext, output: GraphOutput) -> None:
+        """Send what the agent produced: files, reply and new cards."""
+        messages = output.value["messages"]
+        last = messages[-1]
+        is_answer = isinstance(last, AIMessage) and not last.tool_calls
+        start = max(i for i, message in enumerate(messages) if isinstance(message, HumanMessage))
+        files = [
+            Path(m.artifact) for m in messages[start:] if isinstance(m, ToolMessage) and m.artifact
+        ]
+        # Files are deleted once sent, so they are never sent twice.
+        reports = [file for file in files if file.exists()]
+        # The model can say nothing, or make a call too broken to run. Do not stay silent.
+        if is_answer and not (last.text or reports):
+            raise ModelFailure("empty", "no text and no valid call")
         try:
-            for report in turn.reports:
+            for report in reports:
                 with report.open("rb") as file:
                     await chat.send_document(file, filename=report.name)
         finally:
-            for report in turn.reports:
+            for report in reports:
                 shutil.rmtree(report.parent)
-        for part in batched(turn.reply or "", MessageLimit.MAX_TEXT_LENGTH):
+        for part in batched(last.text if is_answer else "", MessageLimit.MAX_TEXT_LENGTH):
             await chat.send_message("".join(part))
-        for card in turn.cards:
-            text = render_card(self._engine, self._settings, self._texts, ctx, card)
+        for card in output.interrupts:
+            text = render_card(self._engine, self._settings, self._texts, ctx, card.value)
             buttons = [
                 InlineKeyboardButton(self._texts.save, callback_data=f"{SAVE}:{card.id}"),
                 InlineKeyboardButton(self._texts.cancel, callback_data=f"{CANCEL}:{card.id}"),
@@ -371,9 +452,9 @@ def main() -> None:
         saver = await resources.enter_async_context(
             AsyncSqliteSaver.from_conn_string(str(settings.app.conversations_db))
         )
-        conversation = Conversation(engine, settings, texts, model, saver)
-        await conversation.compact_storage()
-        bot = Bot(engine, settings, texts, conversation)
+        agent = build_agent(engine, settings, texts, model, saver)
+        await compact_storage(agent, saver, settings)
+        bot = Bot(engine, settings, texts, agent)
         application.add_handler(MessageHandler(message_filter, bot.on_message))
         application.add_handler(CallbackQueryHandler(bot.on_tap))
         application.add_error_handler(bot.on_error)
