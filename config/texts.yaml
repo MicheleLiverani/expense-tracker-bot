@@ -14,7 +14,7 @@ already_decided: "Già gestita"
 error: "Qualcosa è andato storto. Riprova tra poco."
 too_long: "Messaggio troppo lungo (massimo {max} caratteri)."
 # The report of the group.
-shared_report_name: "spese_{since}_{until}.xlsx"
+shared_report_name: "spese_condivise_{since}_{until}.xlsx"
 shared_report_headers:
   - Data
   - Descrizione

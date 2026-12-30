@@ -135,7 +135,7 @@ def test_query(run, add):
 @pytest.mark.parametrize(
     ("ctx", "name", "file"),
     [
-        (GROUP, "export_shared_report", "spese_2026-12-01_2026-12-26.xlsx"),
+        (GROUP, "export_shared_report", "spese_condivise_2026-12-01_2026-12-26.xlsx"),
         (ANNA, "export_personal_report", "mie_spese_2026-12-01_2026-12-26.xlsx"),
     ],
 )

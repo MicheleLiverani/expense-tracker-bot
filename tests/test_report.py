@@ -249,7 +249,7 @@ def test_file_name(engine, settings, texts, add):
     add()
     path = build_shared_report(engine, settings, texts, DAY, DAY)
     assert path
-    assert path.name == "spese_2026-12-26_2026-12-26.xlsx"
+    assert path.name == "spese_condivise_2026-12-26_2026-12-26.xlsx"
 
 
 def test_report_dates_inclusive(report, add):
