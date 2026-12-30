@@ -69,6 +69,8 @@ class ChatContext:
         Day the message was sent, which can be before the day it is handled.
     cancelled : frozenset[str]
         Tool calls the person has just cancelled.
+    deadline : float or None
+        When to stop waiting for the model, in the time of the event loop.
     """
 
     chat_id: int
@@ -76,6 +78,7 @@ class ChatContext:
     person: str
     today: date
     cancelled: frozenset[str] = frozenset()
+    deadline: float | None = None
 
 
 class InvalidCallError(Exception):

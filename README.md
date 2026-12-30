@@ -59,7 +59,10 @@ The env file selects the project, the settings and the data folder together. Do 
 set those variables in the shell, because both win over the file. The other commands below are
 for production: for development, add `--env-file .env.development` after `docker compose`.
 
-Logs: `docker compose logs -f bot`. Run the `up` command again after changing the env file. Never
+Logs: `docker compose logs -f bot`. A problem of the model or of the connection takes one line. An
+`ERROR` line about the model needs you: `credit` means that the credit or the spending limit on
+OpenRouter is used up, `setup` a wrong key or model name, `refused` a message blocked by moderation
+or a key without permission. A traceback is a bug. Run the `up` command again after changing the env file. Never
 run two bots with the same token.
 
 ## Admin page

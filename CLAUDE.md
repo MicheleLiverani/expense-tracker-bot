@@ -41,6 +41,12 @@ nobody sees a card with invalid values, and the card shows exactly the arguments
 `stop_after_decision` ends the run without another model call when all writes were saved or one was
 cancelled. `trim` also repairs tool calls that lost their result, because providers reject them.
 
+**Failures.** `name_failures` in `middleware.py` turns the failures we expect into a `ModelFailure`
+with a reason. `telegram.py` picks the text (`model_<reason>` in `texts.yaml`) and logs one line. Any
+other exception must keep its traceback, so add to the known ones explicitly. Only `busy` is retried,
+inside the deadline of the whole message (`ChatContext.deadline`), which never interrupts a tool.
+After a tap on save, never tell the person to try again unless the save failed.
+
 **Tools per chat.** `WRITE_TOOLS_BY_KIND` and `READ_TOOLS_BY_KIND` in `tools.py` are the allowlist.
 It is applied twice: when tools are offered to the model, and again when one is called. A new tool
 must be listed there or it is refused; a listed write tool gets validation and approval

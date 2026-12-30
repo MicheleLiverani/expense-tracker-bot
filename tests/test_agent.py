@@ -3,6 +3,7 @@ import re
 import sqlite3
 from contextlib import closing
 
+import httpx
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -12,9 +13,9 @@ from sqlalchemy.orm import Session
 from expense_bot.agent import Conversation, build_model
 from expense_bot.config import Settings
 from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
-from expense_bot.middleware import build_prompt
+from expense_bot.middleware import ModelFailure, build_prompt
 from expense_bot.tools import WRITE_TOOLS_BY_KIND, is_allowed
-from tests.fakes import ANNA, GROUP, ScriptedModel, calls, query, shared
+from tests.fakes import ANNA, GROUP, ScriptedModel, answered, calls, query, refused, shared
 
 PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
 
@@ -254,11 +255,114 @@ def test_slow_model_times_out(talk, env):
     model = ScriptedModel(slow, "eccomi")
 
     async def scenario(chat):
-        with pytest.raises(TimeoutError):
+        with pytest.raises(ModelFailure, match="slow: no answer in 1 s"):
             await chat.answer_message(GROUP, "ciao")
         assert (await chat.answer_message(GROUP, "ci sei?")).reply == "eccomi"
 
     talk(model, scenario, Settings.from_env(env | {"MODEL_TIMEOUT_SECONDS": "1"}))
+
+
+def test_time_limit_covers_every_call_of_a_message(talk, env):
+    async def look():
+        await asyncio.sleep(0.6)
+        return calls(query())
+
+    async def scenario(chat):
+        with pytest.raises(ModelFailure, match="slow"):
+            await chat.answer_message(GROUP, "quanto?")
+
+    model = ScriptedModel(look, look, "fatto")
+    talk(model, scenario, Settings.from_env(env | {"MODEL_TIMEOUT_SECONDS": "1"}))
+    assert len(model.seen) == 2
+
+
+def test_a_tap_has_its_own_time_limit(talk, env):
+    async def answer():
+        await asyncio.sleep(0.6)
+        return "fatto"
+
+    async def propose():
+        await asyncio.sleep(0.6)
+        return calls(shared(), query())
+
+    async def scenario(chat):
+        (card,) = (await chat.answer_message(GROUP, "20, e quanto dobbiamo?")).cards
+        _, turn = await chat.decide_card(GROUP, card.id, approve=True)
+        assert (turn.reply, turn.failure) == ("fatto", None)
+
+    settings = Settings.from_env(env | {"MODEL_TIMEOUT_SECONDS": "1"})
+    talk(ScriptedModel(propose, answer), scenario, settings)
+
+
+BUSY = [
+    refused(429),
+    refused(408),
+    refused(502, status=200),
+    refused(402, {"limit_source": "openrouter_in_flight_budget"}),
+    httpx.Response(200, json={"strange": True}),
+    httpx.RemoteProtocolError("dropped"),
+]
+
+
+@pytest.mark.parametrize("failure", BUSY)
+def test_busy_model_is_tried_again(talk, provider, failure):
+    model, waiting = provider(failure, failure, answered("eccomi"))
+
+    async def scenario(chat):
+        assert (await chat.answer_message(GROUP, "ciao")).reply == "eccomi"
+
+    talk(model, scenario)
+    assert waiting == []
+
+
+def test_busy_model_is_tried_three_times(talk, provider):
+    model, waiting = provider(*[refused(429)] * 4)
+
+    async def scenario(chat):
+        with pytest.raises(ModelFailure, match="busy: 429"):
+            await chat.answer_message(GROUP, "ciao")
+
+    talk(model, scenario)
+    assert len(waiting) == 1
+
+
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (refused(402), "credit"),
+        (refused(402, {"limit_source": "openrouter_credits"}), "credit"),
+        (refused(402, status=200), "credit"),
+        (refused(403, {"limit_source": "openrouter_key_limit"}), "credit"),
+        (refused(403, {"reasons": ["violence"], "flagged_input": "x"}), "refused"),
+        (refused(403), "refused"),
+        (refused(401), "setup"),
+        (refused(404), "setup"),
+        (refused(429, headers={"X-RateLimit-Reset": "1798704000000"}), "limit"),
+    ],
+)
+def test_failure_that_lasts_is_not_tried_again(talk, provider, response, reason):
+    model, waiting = provider(response, answered("mai"))
+
+    async def scenario(chat):
+        with pytest.raises(ModelFailure) as caught:
+            await chat.answer_message(GROUP, "ciao")
+        assert caught.value.reason == reason
+        assert "secret detail" not in str(caught.value)
+
+    talk(model, scenario)
+    assert len(waiting) == 1
+
+
+def test_unknown_failure_is_not_renamed(talk, provider):
+    model, waiting = provider(refused(400), answered("mai"))
+
+    async def scenario(chat):
+        with pytest.raises(Exception, match="secret detail") as caught:
+            await chat.answer_message(GROUP, "ciao")
+        assert not isinstance(caught.value, ModelFailure)
+
+    talk(model, scenario)
+    assert len(waiting) == 1
 
 
 def test_saved_card_is_closed_before_the_model_answers(talk, amounts, engine, settings, texts):
@@ -426,7 +530,7 @@ def test_call_limit(talk, env):
     model = ScriptedModel(*[calls(query()) for _ in range(5)], "ok")
 
     async def scenario(chat):
-        with pytest.raises(Exception, match="limit"):
+        with pytest.raises(ModelFailure, match="too_long: more than 2 calls"):
             await chat.answer_message(GROUP, "quanto?")
         model.script[:] = ["ok"]
         assert (await chat.answer_message(GROUP, "ciao")).reply == "ok"

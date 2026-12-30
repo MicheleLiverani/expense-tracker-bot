@@ -1,7 +1,9 @@
 import inspect
+import json
 from datetime import date
 from typing import Any
 
+import httpx
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -63,6 +65,32 @@ def check_history(messages):
         if message.type == "ai":
             waiting = {call["id"] for call in message.tool_calls}
     assert not waiting, "tool call without a result"
+
+
+def answered(text):
+    """Build a response of OpenRouter with an answer of the model."""
+    choice = {
+        "index": 0,
+        "finish_reason": "stop",
+        "message": {"role": "assistant", "content": text},
+    }
+    body = {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "vendor/model",
+        "system_fingerprint": None,
+        "choices": [choice],
+    }
+    return httpx.Response(200, json=body)
+
+
+def refused(code, metadata=None, status=None, headers=None):
+    """Build an error of OpenRouter. During an answer, errors come with status 200."""
+    error = {"code": code, "message": "secret detail", "metadata": metadata or {}}
+    content = json.dumps({"error": error})
+    headers = {"content-type": "application/json"} | (headers or {})
+    return httpx.Response(status or code, content=content, headers=headers)
 
 
 _ids = iter(range(10**6))
