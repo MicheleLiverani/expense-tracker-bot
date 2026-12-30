@@ -1,8 +1,10 @@
 import asyncio
 import shutil
+from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
@@ -78,6 +80,21 @@ def talk(engine, settings, texts):
         return asyncio.run(run())
 
     return _talk
+
+
+@pytest.fixture
+def lose_results(monkeypatch):
+    """Make a Conversation unable to store what a tool did, as when the disk is full."""
+
+    @contextmanager
+    def _lose_results(conversation):
+        broken = AsyncMock(side_effect=OSError("disk full"))
+        with monkeypatch.context() as patch:
+            patch.setattr(conversation._saver, "aput", broken)
+            patch.setattr(conversation._saver, "aput_writes", broken)
+            yield
+
+    return _lose_results
 
 
 @pytest.fixture

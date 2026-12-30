@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -14,6 +15,7 @@ from expense_bot.telegram import Bot, create_chat_context, message_filter
 from tests.fakes import ScriptedModel, calls, query, shared
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
+CONTEXT = SimpleNamespace(application=SimpleNamespace(create_task=asyncio.create_task))
 
 
 class FakeChat:
@@ -23,8 +25,11 @@ class FakeChat:
         self.id = chat_id
         self.sent = []
         self.files = []
+        self.failures = []  # raised by the next messages, one each. None lets one pass
 
     async def send_message(self, text, **options):
+        if self.failures and (failure := self.failures.pop(0)):
+            raise failure
         message = SimpleNamespace(text=text, date=NOW, buttons=options.pop("reply_markup", None))
         message.options = options
 
@@ -61,7 +66,9 @@ def written(chat, user, text, date=NOW):
 
 def tapped(chat, user, message, button):
     data = message.buttons.inline_keyboard[0][button].callback_data
-    query = SimpleNamespace(data=data, message=message, answer=AsyncMock())
+    # Telegram sends the card as it was when the button was tapped.
+    shown = SimpleNamespace(text=message.text)
+    query = SimpleNamespace(data=data, message=shown, answer=AsyncMock())
     query.edit_message_text = message.edit_text
     query.edit_message_reply_markup = message.edit_reply_markup
     return SimpleNamespace(
@@ -200,8 +207,146 @@ def test_saved_card_is_marked_when_the_model_fails_afterwards(play, saved, texts
 
     play(ScriptedModel(calls(shared(), query()), ConnectionError("down")), scenario)
     assert group.texts[0].endswith("✅ Salvata")
-    assert group.texts[1] == texts.error
+    assert group.texts[1] == texts.partial.format(card=group.texts[0])
     assert saved() == 1
+
+
+def test_failed_save_can_be_repeated_when_the_model_fails_afterwards(play, refuse_inserts, texts):
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+
+    play(ScriptedModel(calls(shared()), ConnectionError("down")), scenario)
+    assert group.texts[0].endswith("⚠️ Non salvata")
+    assert group.texts[1] == texts.error
+
+
+def test_answer_lost_after_a_save_never_says_to_try_again(play, saved, texts):
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "20, e quanto dobbiamo?"), None)
+        group.failures = [TimedOut()]
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+
+    play(ScriptedModel(calls(shared(), query()), "Siete in pari."), scenario)
+    assert group.texts[1:] == [texts.partial.format(card=group.texts[0])]
+    assert saved() == 1
+
+
+def test_new_cards_lost_after_a_save_are_reported(play, saved, texts):
+    """The message must name the saved card, because it comes below one still to decide."""
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "tre spese"), None)
+        group.failures = [None, TimedOut()]
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+
+    first = calls(shared(20), shared(30, payer="Carla"))
+    play(ScriptedModel(first, calls(shared(30), shared(40))), scenario)
+    done, waiting, message = group.sent
+    assert "30,00 EUR" in waiting.text
+    assert waiting.buttons
+    assert message.text == texts.missing_cards.format(card=done.text)
+    assert "20,00 EUR" in message.text
+    assert saved() == 1
+
+
+@pytest.fixture
+def no_wait(monkeypatch):
+    monkeypatch.setattr("expense_bot.telegram.RESEND_DELAYS", (0, 0))
+
+
+def test_outcome_arrives_later_when_telegram_is_unreachable(play, saved, no_wait):
+    """Then a second tap repeats it, and removes the buttons."""
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
+        first, second = (tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
+        first.callback_query.edit_message_text = AsyncMock(side_effect=TimedOut())
+        group.failures = [TimedOut(), TimedOut()]
+        await bot.on_tap(first, CONTEXT)
+        assert len(group.sent) == 1
+        await asyncio.sleep(0.05)
+        (late,) = group.texts[1:]
+        assert late == f"{group.texts[0]}\n\n✅ Salvata"  # it can come below another card
+        assert group.sent[0].buttons
+        await bot.on_tap(second, CONTEXT)
+        second.callback_query.answer.assert_awaited_once_with("✅ Salvata")
+
+    play(ScriptedModel(calls(shared())), scenario)
+    assert group.texts[0].endswith("✅ Salvata")
+    assert group.sent[0].buttons is None
+    assert len(group.sent) == 2
+    assert saved() == 1
+
+
+def test_unknown_outcome_asks_to_check(play, saved, texts, monkeypatch, caplog):
+    """A second tap must not save again what may already be saved."""
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
+        first, second = (tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
+        with monkeypatch.context() as patch:
+            broken = AsyncMock(side_effect=OSError("disk full"))
+            patch.setattr(bot._conversation, "decide_card", broken)
+            await bot.on_tap(first, CONTEXT)
+        await bot.on_tap(second, CONTEXT)
+        second.callback_query.answer.assert_awaited_once_with(texts.unknown_outcome)
+
+    play(ScriptedModel(calls(shared())), scenario)
+    (card,) = group.sent
+    assert card.text.endswith(texts.unknown_outcome)
+    assert card.buttons is None
+    assert saved() == 0
+    assert "disk full" in caplog.text
+
+
+def test_unknown_outcome_does_not_become_cancelled(play, saved, texts, lose_results):
+    """The next message closes the card, but the expense is in the database."""
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
+        first, second = (tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
+        with lose_results(bot._conversation):
+            await bot.on_tap(first, CONTEXT)
+        await bot.on_message(written(group, ANNA, "ultime spese?"), None)
+        await bot.on_tap(second, CONTEXT)
+        second.callback_query.answer.assert_awaited_once_with(texts.unknown_outcome)
+
+    play(ScriptedModel(calls(shared()), "Eccole."), scenario)
+    assert group.texts[0].endswith(texts.unknown_outcome)
+    assert saved() == 1
+
+
+def test_advice_to_check_covers_paybacks(texts):
+    for text in (texts.unknown_outcome, texts.already_decided):
+        assert "spese" in text
+        assert "rimborsi" in text
+        assert len(text) <= 200  # Telegram's limit for the answer to a tap
+
+
+def test_failed_cancel_can_be_repeated(play, saved, monkeypatch):
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
+        first, second = (tapped(group, ANNA, group.sent[0], 1) for _ in range(2))
+        with monkeypatch.context() as patch, pytest.raises(OSError, match="disk full"):
+            broken = AsyncMock(side_effect=OSError("disk full"))
+            patch.setattr(bot._conversation, "decide_card", broken)
+            await bot.on_tap(first, CONTEXT)
+        await bot.on_tap(second, CONTEXT)
+
+    play(ScriptedModel(calls(shared())), scenario)
+    assert group.texts[0].endswith("❌ Annullata")
+    assert saved() == 0
 
 
 @pytest.mark.parametrize("broken", ["answer", "edit_message_text"])
@@ -227,7 +372,7 @@ def test_double_tap_saves_once(play, saved):
         first, second = (tapped(group, user, group.sent[0], 0) for user in (ANNA, BRUNO))
         await bot.on_tap(first, None)
         await bot.on_tap(second, None)
-        second.callback_query.answer.assert_awaited_once_with("Già gestita")
+        second.callback_query.answer.assert_awaited_once_with("✅ Salvata")
 
     play(ScriptedModel(calls(shared())), scenario)
     assert saved() == 1
@@ -273,8 +418,27 @@ def test_superseded_card_after_restart_loses_buttons_when_tapped(play, saved):
 
     play(ScriptedModel(calls(shared())), before)
     play(ScriptedModel("ciao"), after)
+    assert group.texts[0].endswith("❌ Annullata")
     assert group.sent[0].buttons is None
     assert saved() == 0
+
+
+def test_card_decided_before_a_restart(play, saved, texts):
+    group = FakeChat(GROUP)
+    taps = []
+
+    async def before(bot):
+        await bot.on_message(written(group, ANNA, "Eurospin 20"), None)
+        taps.extend(tapped(group, ANNA, group.sent[0], 0) for _ in range(2))
+        await bot.on_tap(taps[0], None)
+
+    async def after(bot):
+        await bot.on_tap(taps[1], None)
+
+    play(ScriptedModel(calls(shared())), before)
+    play(ScriptedModel(), after)
+    taps[1].callback_query.answer.assert_awaited_once_with(texts.already_decided)
+    assert saved() == 1
 
 
 def test_too_long_message(play):

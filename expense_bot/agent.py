@@ -1,6 +1,5 @@
 """The agent, and the conversation that Telegram talks to."""
 
-import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
@@ -15,10 +14,8 @@ from sqlalchemy import Engine
 
 from expense_bot.config import Settings, Texts
 from expense_bot.db import SHARED
-from expense_bot.middleware import CANCELLED, build_middleware, is_cancelled
+from expense_bot.middleware import CANCELLED, INTERRUPTED, build_middleware, is_cancelled
 from expense_bot.tools import ChatContext, build_tools
-
-logger = logging.getLogger(__name__)
 
 Outcome = Literal["saved", "cancelled", "failed"]
 
@@ -47,11 +44,24 @@ class Card:
 
 @dataclass(frozen=True)
 class Turn:
-    """What to show after a message or a decision."""
+    """What to show after a message or a decision.
+
+    Parameters
+    ----------
+    reply : str or None
+        The answer of the model.
+    cards : list[Card]
+        New writes to decide.
+    reports : list[Path]
+        Files to send, and then delete.
+    failure : Exception or None
+        Why the rest is missing, when the model failed after a decision.
+    """
 
     reply: str | None
     cards: list[Card]
     reports: list[Path]
+    failure: Exception | None = None
 
 
 def build_model(settings: Settings) -> BaseChatModel:
@@ -93,6 +103,7 @@ class Conversation:
     ) -> None:
         self._saver = saver
         self._error = texts.error
+        self._uncertain: set[str] = set()  # open cards that may already be saved
         self._chat_ids = (
             settings.telegram.group_id,
             settings.people.reference.id,
@@ -174,14 +185,15 @@ class Conversation:
             return None
         try:
             messages = await self._resume(ctx, [card], approve)
-        except Exception:
+        except Exception as error:
+            if approve:
+                self._uncertain.add(card_id)
             # The card may be decided even if the model failed afterwards.
             state = await self._get_state(ctx.chat_id)
             outcome = _find_outcome(state.values["messages"], card.call_id)
             if outcome is None:
                 raise
-            logger.exception("The model failed after a decision")
-            return outcome, Turn(reply=self._error, cards=[], reports=[])
+            return outcome, Turn(reply=None, cards=[], reports=[], failure=error)
         new = [c for c in await self.get_open_cards(ctx) if c.id not in open_before]
         return _find_outcome(messages, card.call_id) or "failed", _build_turn(messages, new)
 
@@ -201,11 +213,19 @@ class Conversation:
 
     async def _resume(self, ctx: ChatContext, cards: list[Card], approve: bool) -> list[AnyMessage]:
         """Continue after the same decision on each card."""
-        decision = {"type": "approve"} if approve else {"type": "reject", "message": CANCELLED}
         if not approve:
             ctx = replace(ctx, cancelled=frozenset(card.call_id for card in cards))
-        step = Command(resume={card.id: decision for card in cards})
+        step = Command(resume={card.id: self._build_decision(card, approve) for card in cards})
         return await self._run(ctx, step, "sync")
+
+    def _build_decision(self, card: Card, approve: bool) -> dict[str, str]:
+        """Write a decision for LangChain. The model reads the message of a refusal."""
+        if approve:
+            return {"type": "approve"}
+        # A rejection would tell the model that the person cancelled it.
+        if card.id in self._uncertain:
+            return {"type": "respond", "message": INTERRUPTED}
+        return {"type": "reject", "message": CANCELLED}
 
     async def _run(
         self, ctx: ChatContext, step: Any, durability: Literal["sync", "exit"]
