@@ -534,6 +534,24 @@ def test_model_knows_why_the_last_message_failed(play, texts, caplog):
     assert [m.content for m in model.seen[1][1:]] == ["ciao", texts.model_slow, "perché?"]
 
 
+def test_an_old_failure_does_not_follow_a_later_save(play, texts):
+    """The model would think that the save failed."""
+    group = FakeChat(GROUP)
+    model = ScriptedModel(calls(shared()), "prego")
+
+    async def scenario(bot):
+        update = written(group, ANNA, "Eurospin 20")
+        await bot.on_message(update, CONTEXT)
+        # The card arrived, but the confirmation of Telegram did not.
+        await bot.on_error(update, SimpleNamespace(error=TimedOut(), **vars(CONTEXT)))
+        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+        await bot.on_message(written(group, ANNA, "grazie"), CONTEXT)
+
+    play(model, scenario)
+    assert group.texts[1] == texts.error
+    assert [m.type for m in model.seen[1][1:]] == ["human", "ai", "tool", "human"]
+
+
 def test_model_knows_that_the_answer_after_a_save_was_lost(play, texts):
     group = FakeChat(GROUP)
     model = ScriptedModel(calls(shared(), query()), ConnectionError("down"), "Siete in pari.")

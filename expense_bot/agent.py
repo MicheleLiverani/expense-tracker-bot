@@ -223,7 +223,11 @@ class Conversation:
             if outcome is None:
                 raise
             return outcome, Turn(reply=None, cards=[], reports=[], failure=error)
-        new = [c for c in await self.get_open_cards(ctx) if c.id not in open_before]
+        still_open = await self.get_open_cards(ctx)
+        # An older failure would come after this result, as if the save had failed.
+        if not still_open:
+            self._unanswered.pop(ctx.chat_id, None)
+        new = [c for c in still_open if c.id not in open_before]
         return _find_outcome(messages, card.call_id) or "failed", _build_turn(messages, new)
 
     async def compact_storage(self) -> None:
