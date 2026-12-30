@@ -1,3 +1,4 @@
+import shutil
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -74,6 +75,10 @@ def test_toolsets(tools):
             "get_balance",
             "query_expenses",
             "export_shared_report",
+            "show_balance",
+            "show_category_totals",
+            "show_expenses",
+            "show_monthly_trend",
             "add_shared_expense",
             "add_settlement",
         },
@@ -81,6 +86,10 @@ def test_toolsets(tools):
             "get_balance",
             "query_expenses",
             "export_personal_report",
+            "show_balance",
+            "show_category_totals",
+            "show_expenses",
+            "show_monthly_trend",
             "add_personal_expense",
         },
     }
@@ -130,6 +139,48 @@ def test_get_balance(run, add):
 def test_query(run, add):
     add()
     assert "Eurospin" in run(ANNA, "query_expenses", sql="SELECT description FROM expenses").content
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "title"),
+    [
+        ("show_category_totals", {"scope": "shared"}, "Spese condivise, 01/12/2026 - 26/12/2026"),
+        ("show_category_totals", {"scope": "Anna"}, "Spese personali di Anna, "),
+        ("show_monthly_trend", {"scope": "shared", "months": 2}, "Spese condivise<"),
+        ("show_expenses", {"scope": "shared", "category": "Supermercato"}, "e, Supermercato, 01/"),
+        ("show_expenses", {"scope": "shared", "until": "2026-12-31"}, "condivise, dicembre 2026<"),
+        ("show_balance", {}, "Bruno deve a Anna: "),
+    ],
+)
+@pytest.mark.parametrize("ctx", [GROUP, ANNA])
+def test_show_tools_write_a_table(run, add, ctx, name, args, title):
+    add()
+    add(share_factor=Decimal(1))
+    result = run(ctx, name, **args)
+    table = Path(result.artifact)
+    assert title in table.read_text(encoding="utf-8")
+    assert result.content.startswith("The table is being sent. ")
+    assert "<" not in result.content
+    shutil.rmtree(table.parent)
+
+
+def test_no_table_without_expenses(run):
+    result = run(GROUP, "show_expenses", scope="shared")
+    assert (result.content, result.artifact) == ("Nothing is saved. No table was sent.", None)
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "problem"),
+    [
+        ("show_expenses", {"scope": "Carla"}, "Unknown scope. Use one of: shared, Anna, Bruno"),
+        ("show_expenses", {"scope": "shared", "category": "Spesa"}, "Unknown category. Use one"),
+        ("show_monthly_trend", {"scope": "shared", "months": 13}, "months must be from 2 to 12"),
+        ("show_category_totals", {"scope": "shared", "since": "2026-12-27"}, "The period starts"),
+    ],
+)
+def test_wrong_question_is_explained(run, name, args, problem):
+    with pytest.raises(InvalidCallError, match=problem):
+        run(GROUP, name, **args)
 
 
 @pytest.mark.parametrize(

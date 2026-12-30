@@ -642,6 +642,57 @@ def test_report_is_removed_even_if_it_cannot_be_sent(play, add, tmp_path, monkey
     assert not folder.exists()
 
 
+TABLE = ("show_expenses", {"scope": "shared"})
+
+
+def test_table_is_sent_once_before_the_answer(play, add, tmp_path, monkeypatch):
+    """It must not come back when a card of the same message is decided."""
+    add()
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    group = FakeChat(GROUP)
+    model = ScriptedModel(
+        calls(TABLE), "Avete speso 20 euro.", calls(TABLE, shared()), "Ecco.", "ciao"
+    )
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "le spese di dicembre?"), CONTEXT)
+        assert (len(group.tables), group.texts) == (1, ["Avete speso 20 euro."])
+        await bot.on_message(written(group, ANNA, "ancora, e Eurospin 20"), CONTEXT)
+        await bot.on_tap(tapped(group, ANNA, group.sent[1], 0), CONTEXT)
+        await bot.on_message(written(group, ANNA, "grazie"), CONTEXT)
+
+    play(model, scenario)
+    assert len(group.tables) == 2
+    assert all("Eurospin" in table for table in group.tables)
+    assert not [*tmp_path.rglob("table.html")]
+    assert group.files == []
+
+
+def test_refused_table_leaves_the_answer(play, add, caplog):
+    add()
+    chat = FakeChat(ANNA)
+    chat.table_error = BadRequest("unsupported tag")
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "le spese?"), CONTEXT)
+
+    play(ScriptedModel(calls(TABLE), "Avete speso 20 euro."), scenario)
+    assert chat.texts == ["Avete speso 20 euro."]
+    assert "A table was not sent: unsupported tag" in caplog.text
+
+
+def test_refused_table_without_an_answer_is_a_failure(play, add):
+    add()
+    chat = FakeChat(ANNA)
+    chat.table_error = BadRequest("unsupported tag")
+
+    async def scenario(bot):
+        with pytest.raises(BadRequest):
+            await bot.on_message(written(chat, ANNA, "le spese?"), CONTEXT)
+
+    play(ScriptedModel(calls(TABLE), ""), scenario)
+
+
 def test_dates_follow_when_the_message_was_sent(play, add):
     """A message can wait while the bot is off. 23:30 UTC is already the next day in Rome."""
     add(occurred_on=date(2025, 3, 10))

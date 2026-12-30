@@ -35,5 +35,12 @@ The proposal for 20 was cancelled, then "{reference_person}: no, erano 25"
 "{reference_person}: quanto abbiamo speso di supermercato a novembre?"
 -> query_expenses, then one short sentence with the total
 
+"{other_person}: quanto abbiamo speso a novembre, per categoria?"
+-> show_category_totals(scope="shared") from the 1st to the 30th of November, then one short
+   sentence with the total
+
+"{reference_person}: chi deve a chi?"
+-> show_balance(), then one short sentence with the result
+
 "{reference_person}: ho fatto la spesa"
 -> "Quanto hai speso?"

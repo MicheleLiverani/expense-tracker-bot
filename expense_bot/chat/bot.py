@@ -342,7 +342,7 @@ class Bot:
             context.application.create_task(_send_later(chat, text))
 
     async def _send_answer(self, chat: Chat, ctx: ChatContext, output: GraphOutput) -> None:
-        """Send what the agent produced: files, reply and new cards."""
+        """Send what the agent produced: files, tables, reply and new cards."""
         messages = output.value["messages"]
         last = messages[-1]
         is_answer = isinstance(last, AIMessage) and not last.tool_calls
@@ -357,6 +357,9 @@ class Bot:
             raise ModelFailure("empty", "no text and no valid call")
         try:
             for report in reports:
+                if report.suffix == ".html":
+                    await _send_table(chat, report, has_answer=bool(is_answer and last.text))
+                    continue
                 with report.open("rb") as file:
                     await chat.send_document(file, filename=report.name)
         finally:
@@ -425,6 +428,22 @@ def _add_mark(query: CallbackQuery, mark: str) -> str:
     """Return the text of the tapped card and its outcome. Telegram leaves out old cards."""
     text = getattr(query.message, "text", None)
     return f"{text}\n\n{mark}" if text else mark
+
+
+async def _send_table(chat: Chat, file: Path, has_answer: bool) -> None:
+    """Send a table. If Telegram refuses it, the answer of the model says the main number."""
+    html = file.read_text(encoding="utf-8")
+    # Without skip_entity_detection, amounts and shops could turn into links.
+    message = {"html": html, "skip_entity_detection": True}
+    try:
+        # The library has no method for rich messages yet.
+        await chat.get_bot().do_api_request(
+            "sendRichMessage", api_kwargs={"chat_id": chat.id, "rich_message": message}
+        )
+    except TelegramError as error:
+        if not has_answer:
+            raise
+        logger.warning("A table was not sent: %s", error)
 
 
 async def _send_later(chat: Chat, text: str) -> None:

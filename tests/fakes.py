@@ -135,6 +135,8 @@ class FakeChat:
         self.id = chat_id
         self.sent = []
         self.files = []
+        self.tables = []
+        self.table_error = None
         self.failures = []  # raised by the next messages, one each. None lets one pass
         self.actions = []
 
@@ -161,6 +163,18 @@ class FakeChat:
 
     async def send_document(self, document, filename):
         self.files.append((filename, document.read(2)))
+
+    def get_bot(self):
+        return self
+
+    async def do_api_request(self, endpoint, api_kwargs):
+        """Stand in for the bot of the library, for what it has no method for."""
+        assert (endpoint, api_kwargs["chat_id"]) == ("sendRichMessage", self.id)
+        if self.table_error:
+            raise self.table_error
+        assert api_kwargs["rich_message"].pop("skip_entity_detection")
+        self.tables.append(api_kwargs["rich_message"].pop("html"))
+        assert not api_kwargs["rich_message"]
 
     @property
     def texts(self):

@@ -31,7 +31,7 @@ Compose runs three processes from one image: `expense_bot.db` (creates tables, s
 | `main.py` | Builds the parts and starts the bot |
 | `agent/` | The model, its middleware, its tools and its SQL |
 | `chat/` | What people see and do in Telegram: updates, messages and cards |
-| `reports/` | What our code computes without the model: Excel files, weekly summary |
+| `reports/` | What our code computes without the model: Excel files, tables, weekly summary |
 | `config.py`, `db.py`, `formatting.py` | Settings, tables, and how names and amounts are written. Every part uses them |
 
 **Path of a message.** `chat/bot.py` checks the sender and chat, and builds a `ChatContext` (chat,
@@ -68,6 +68,11 @@ model can correct; any other exception is logged and hidden from it.
 **Excel reports.** `reports/excel.py` has one report per kind of chat: `build_shared_report` (balance and
 paybacks, group) and `build_personal_report` (what the sender bears, whoever paid, private chat). They
 only choose rows and totals, and `_write_file` writes both.
+
+**Tables in the chat.** The `show_` tools send a rich message of Telegram, drawn by `reports/tables.py`.
+Like the Excel files, a table is a temporary file that is deleted once sent, so it is sent once and stays
+out of `conversations.db` and of LangSmith. The model reads only a short summary. If Telegram refuses the
+table, the sentence of the model is still sent.
 
 **Weekly summary.** `main` adds one job per person to the `JobQueue` of python-telegram-bot, for Monday
 at 9:00 in the configured timezone. `reports/summary.py` writes the text without the model, which reads it before
