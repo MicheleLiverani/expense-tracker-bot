@@ -149,6 +149,21 @@ def test_report_tools(run, add, ctx, name, file):
     assert run(ctx, name, **november).artifact is None
 
 
+@pytest.mark.parametrize(
+    ("ctx", "name"), [(GROUP, "export_shared_report"), (ANNA, "export_personal_report")]
+)
+def test_model_knows_that_both_days_are_included(run, add, tools, ctx, name):
+    for day in (9, 10, 20, 21):
+        add(occurred_on=date(2026, 12, day), description=f"day {day}")
+    result = run(ctx, name, since="2026-12-10", until="2026-12-20")
+    sheet = openpyxl.load_workbook(result.artifact)["EUR"]
+    listed = [cell.value for cell in sheet["B"] if str(cell.value).startswith("day")]
+    assert listed == ["day 10", "day 20"]
+    assert "from 2026-12-10 to 2026-12-20, both included" in result.content
+    for argument in ("since", "until"):
+        assert "included" in tools[name].args[argument]["description"]
+
+
 @pytest.mark.parametrize(("ctx", "share"), [(ANNA, 12.8), (BRUNO, 7.2)])
 def test_personal_report_is_the_one_of_the_sender(run, add, ctx, share):
     add()

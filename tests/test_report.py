@@ -259,6 +259,17 @@ def test_report_dates_inclusive(report, add):
     assert report(date(2026, 12, 1), date(2026, 12, 25)) is None
 
 
+def test_paybacks_on_the_first_and_last_day_are_included(sections, pay_back):
+    for day, amount in ((9, "1.00"), (10, "2.00"), (20, "4.00"), (21, "8.00")):
+        pay_back(amount, occurred_on=date(2026, 12, day))
+    (_header, opening, *paybacks), summary, _notes = sections(
+        since=date(2026, 12, 10), until=date(2026, 12, 20)
+    )
+    assert [row[0].day for row in paybacks] == [10, 20]
+    # Paid by the other person, so each one lowers the balance. The 9th is before the period.
+    assert [opening[8], summary[-1][8]] == [-1, -7]
+
+
 def test_control_characters_do_not_break_the_report(report, add):
     add(description="Euro\x07spin")
     assert report()["EUR"]["B3"].value == "Eurospin"

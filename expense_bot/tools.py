@@ -46,8 +46,10 @@ Amount = Annotated[
 Subcat = Annotated[str, Field(description="Exact name from the list of subcategories")]
 Payer = Annotated[str, Field(description="Name of the person who paid")]
 Day = Annotated[date, Field(description="YYYY-MM-DD")]
-Since = Annotated[Day | None, Field(description="First day. Default: the 1st")]
-Until = Annotated[Day | None, Field(description="Last day. Default: today")]
+Since = Annotated[
+    Day | None, Field(description="First day, included. Default: the 1st of the month of the last")
+]
+Until = Annotated[Day | None, Field(description="Last day, included. Default: today")]
 Description = Annotated[str, Field(max_length=200, description="Shop or short label")]
 
 
@@ -93,8 +95,8 @@ def _export_report(
     first = since or last.replace(day=1)
     path = build(first, last)
     if path is None:
-        return f"Nothing to report from {first} to {last}. No file was sent.", None
-    return f"The file from {first} to {last} is being sent.", str(path)
+        return f"Nothing to report from {first} to {last}, both included. No file was sent.", None
+    return f"The file from {first} to {last}, both included, is being sent.", str(path)
 
 
 def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTool]:
