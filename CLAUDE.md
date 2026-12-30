@@ -84,7 +84,8 @@ a column change reaches the model by itself, but the explanations in `config/pro
 - `MODEL` is `provider:model`. Only the OpenRouter package is installed, and `build_model` passes the
   timeout in milliseconds because its client expects that. Another provider needs both changed.
 - `config/` is mounted, not built into the image. Prompt files go through `str.format`, so literal
-  braces must be doubled; new placeholders are added in `build_prompt`.
+  braces must be doubled; new placeholders are added in `build_prompt`. `check_prompts` tries them
+  all at startup.
 - What a tool does is said only in its docstring and in the descriptions of its arguments, which the
   model reads too. The prompt files say what it cannot learn there: rules about several tools, what
   to ask for in the other chat, and examples.

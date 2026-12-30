@@ -264,7 +264,8 @@ def make_engine(settings: Settings) -> Engine:
     Engine
         Engine whose connections enforce foreign keys and use WAL mode.
     """
-    engine = create_engine(f"sqlite:///{settings.app.expenses_db}")
+    # Errors are logged, and must not show amounts and descriptions.
+    engine = create_engine(f"sqlite:///{settings.app.expenses_db}", hide_parameters=True)
 
     @event.listens_for(engine, "connect")
     def _configure(connection: Any, _: Any) -> None:

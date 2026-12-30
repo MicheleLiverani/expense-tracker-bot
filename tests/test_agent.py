@@ -1,5 +1,6 @@
 import asyncio
 import re
+import shutil
 import sqlite3
 from contextlib import closing
 
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 from expense_bot.agent import Conversation, build_model
 from expense_bot.config import Settings
 from expense_bot.db import Expense, Settlement, Subcategory, find_by_name
-from expense_bot.middleware import ModelFailure, build_prompt
+from expense_bot.middleware import ModelFailure, build_prompt, check_prompts
 from expense_bot.tools import WRITE_TOOLS_BY_KIND, is_allowed
 from tests.fakes import ANNA, GROUP, ScriptedModel, answered, calls, query, refused, shared
 
@@ -140,7 +141,7 @@ def test_save_plus_invalid_continues(talk, amounts):
     assert amounts() == [1]
 
 
-def test_failed_save(talk, amounts, refuse_inserts):
+def test_failed_save(talk, amounts, refuse_inserts, caplog):
     model = ScriptedModel(calls(shared()), "Non sono riuscito a salvarla.")
 
     async def scenario(chat):
@@ -150,6 +151,8 @@ def test_failed_save(talk, amounts, refuse_inserts):
 
     talk(model, scenario)
     assert amounts() == []
+    assert "refused by test" in caplog.text
+    assert "Eurospin" not in caplog.text
 
 
 def test_crash_while_saving_is_a_failed_card(talk, amounts, monkeypatch):
@@ -614,6 +617,19 @@ def test_prompt_filled(engine, settings, ctx):
     other = "add_personal_expense" if ctx is GROUP else "add_shared_expense"
     assert other not in prompt
     assert "share_reference is the part of Anna" in prompt
+
+
+@pytest.mark.parametrize("name", ["prompt.md", "chat_shared.md", "chat_personal.md"])
+@pytest.mark.parametrize("broken", [None, "{", "{typo}", "{}"])
+def test_broken_prompt_file_is_named_at_startup(engine, settings, env, tmp_path, name, broken):
+    check_prompts(engine, settings)
+    folder = tmp_path / "config"
+    shutil.copytree(settings.app.config_dir, folder)
+    (folder / name).unlink()
+    if broken:
+        (folder / name).write_text(broken)
+    with pytest.raises(SystemExit, match=name):
+        check_prompts(engine, Settings.from_env(env | {"CONFIG_DIR": str(folder)}))
 
 
 @pytest.mark.parametrize("ctx", [GROUP, ANNA])

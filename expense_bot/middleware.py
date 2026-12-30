@@ -5,7 +5,8 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any, Literal, cast
 
 import httpx
@@ -33,7 +34,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from expense_bot.config import Settings
-from expense_bot.db import Category
+from expense_bot.db import PERSONAL, SHARED, Category
 from expense_bot.queries import describe_schema
 from expense_bot.tools import WRITE_TOOLS, ChatContext, InvalidCallError, check_write, is_allowed
 
@@ -295,6 +296,35 @@ def build_prompt(engine: Engine, settings: Settings, ctx: ChatContext) -> str:
         "sender": ctx.person,
     }
     folder = settings.app.config_dir
-    chat = (folder / f"chat_{ctx.kind}.md").read_text(encoding="utf-8")
-    prompt = (folder / "prompt.md").read_text(encoding="utf-8")
-    return prompt.format(**values, chat=chat.format(**values))
+    chat = _fill_file(folder / f"chat_{ctx.kind}.md", values)
+    return _fill_file(folder / "prompt.md", values | {"chat": chat})
+
+
+def _fill_file(path: Path, values: dict[str, str]) -> str:
+    """Replace the placeholders of a prompt file. An error names the file."""
+    try:
+        return path.read_text(encoding="utf-8").format(**values)
+    except (OSError, ValueError, LookupError, AttributeError) as error:
+        raise ValueError(f"Cannot use {path.name}: {error!r}") from error
+
+
+def check_prompts(engine: Engine, settings: Settings) -> None:
+    """Stop with a message naming the file, if a prompt file is missing or broken.
+
+    Parameters
+    ----------
+    engine : Engine
+        Gives the current categories.
+    settings : Settings
+        Gives the prompt files.
+
+    Raises
+    ------
+    SystemExit
+        If the prompt of a kind of chat cannot be built.
+    """
+    for kind in (SHARED, PERSONAL):
+        try:
+            build_prompt(engine, settings, ChatContext(0, kind, "", date.today()))
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
