@@ -123,3 +123,6 @@ missing or has a wrong brace, the bot stops at once and the log names the file.
 uv sync
 ./check.sh   # ruff, ty and pytest
 ```
+
+With Claude Code, `/work-through-todo` turns the open points of a local `TODO.md` into reviewed pull
+requests, one for each.
