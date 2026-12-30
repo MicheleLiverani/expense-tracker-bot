@@ -370,9 +370,16 @@ class OutOfCredit(ModelRateLimitError):
     code = "insufficient_quota"
 
 
+class ServerDown(Exception):
+    """What the packages without the errors of LangChain raise."""
+
+    status_code = 503
+
+
 @pytest.mark.parametrize(
     ("error", "reason", "attempts"),
     [
+        (ServerDown, "busy", 3),
         (ModelRateLimitError, "busy", 3),
         (ModelAPIError, "busy", 3),
         (ModelConnectionError, "busy", 3),
@@ -384,7 +391,7 @@ class OutOfCredit(ModelRateLimitError):
     ],
 )
 def test_known_failure_of_any_provider(talk, texts, caplog, monkeypatch, error, reason, attempts):
-    """These are the errors of LangChain, which the packages of the providers raise."""
+    """Most of these are the errors of LangChain, which many packages raise."""
     monkeypatch.setattr("expense_bot.agent.middleware.RETRY_DELAY_SECONDS", 0)
     model = ScriptedModel(*[error("secret detail")] * 3)
 
