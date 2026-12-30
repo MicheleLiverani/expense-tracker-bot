@@ -815,28 +815,29 @@ class FakeTelegram:
         await self.chat.do_api_request(*args, **options)
 
 
-def start_week(bot, chat, person="Anna"):
-    """Do what the scheduler does on Monday, for one chat."""
-    job = SimpleNamespace(chat_id=chat.id, data=person)
+def start_summary(bot, chat, person="Anna", period="week"):
+    """Do what the scheduler does, for one chat."""
+    job = SimpleNamespace(chat_id=chat.id, data=(period, person))
     context = SimpleNamespace(job=job, bot=FakeTelegram(chat), **vars(CONTEXT))
-    return bot.send_weekly_summary(context)
+    return bot.send_summary(context)
 
 
-def test_weekly_summary_goes_in_the_private_chat_and_in_the_history(play, monkeypatch):
+def test_summary_goes_in_the_private_chat_and_in_the_history(play, monkeypatch):
     chat = FakeChat(ANNA)
     monkeypatch.setattr(
-        "expense_bot.chat.bot.build_weekly_table", lambda *args: (f"{args[3]} {args[4]}", "<p>")
+        "expense_bot.chat.bot.build_summary_table",
+        lambda *args: (f"{args[3]} {args[4]} {args[5]}", "<p>"),
     )
     model = ScriptedModel("uno", "due")
 
     async def scenario(bot):
         await bot.on_message(written(chat, ANNA, "ciao"), CONTEXT)
-        await start_week(bot, chat)
+        await start_summary(bot, chat)
         await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
 
     play(model, scenario)
     assert (chat.tables, chat.texts) == (["<p>"], ["uno", "due"])
-    text = f"Anna {datetime.now(ZoneInfo('Europe/Rome')).date()}"
+    text = f"Anna week {datetime.now(ZoneInfo('Europe/Rome')).date()}"
     assert [m.content for m in model.seen[1][-2:]] == [text, "così tanto?"]
 
 
@@ -845,7 +846,7 @@ def test_shared_summary_goes_in_the_group_and_only_in_its_history(play):
     model = ScriptedModel("sì", "ciao")
 
     async def scenario(bot):
-        await start_week(bot, group, None)
+        await start_summary(bot, group, None)
         await bot.on_message(written(group, BRUNO, "così tanto?"), CONTEXT)
         await bot.on_message(written(private, ANNA, "ciao"), CONTEXT)
 
@@ -856,7 +857,7 @@ def test_shared_summary_goes_in_the_group_and_only_in_its_history(play):
     assert summary.startswith("Spese condivise, ")
 
 
-def test_weekly_summary_keeps_an_earlier_failure_in_the_history(play, texts):
+def test_summary_keeps_an_earlier_failure_in_the_history(play, texts):
     chat = FakeChat(ANNA)
     model = ScriptedModel(ModelFailure("slow", "detail"), "due")
 
@@ -865,7 +866,7 @@ def test_weekly_summary_keeps_an_earlier_failure_in_the_history(play, texts):
         with pytest.raises(ModelFailure) as caught:
             await bot.on_message(update, CONTEXT)
         await bot.on_error(update, SimpleNamespace(error=caught.value, **vars(CONTEXT)))
-        await start_week(bot, chat)
+        await start_summary(bot, chat)
         await bot.on_message(written(chat, ANNA, "allora?"), CONTEXT)
 
     play(model, scenario)
@@ -874,14 +875,14 @@ def test_weekly_summary_keeps_an_earlier_failure_in_the_history(play, texts):
     assert "Spese personali di Anna" in seen[3]
 
 
-def test_model_sees_the_weekly_summary_in_an_empty_chat(play):
+def test_model_sees_the_summary_in_an_empty_chat(play):
     """The history must start with a person, so a summary alone would be cut."""
     chat = FakeChat(ANNA)
     model = ScriptedModel("sì")
 
     async def scenario(bot):
-        await start_week(bot, chat)
-        await start_week(bot, chat)  # only the last one counts
+        await start_summary(bot, chat)
+        await start_summary(bot, chat)  # only the last one counts
         await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
 
     play(model, scenario)
@@ -890,14 +891,33 @@ def test_model_sees_the_weekly_summary_in_an_empty_chat(play):
     assert "Spese personali di Anna" in summary
 
 
+def test_model_sees_both_summaries_when_a_month_starts_on_monday(play):
+    chat = FakeChat(ANNA)
+    model = ScriptedModel("sì", "ciao")
+
+    async def scenario(bot):
+        await start_summary(bot, chat)
+        await start_summary(bot, chat, period="month")
+        await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
+        await bot.on_message(written(chat, ANNA, "ciao"), CONTEXT)
+
+    play(model, scenario)
+    assert len(chat.tables) == 2
+    request, week, request_again, month, question = [m.content for m in model.seen[0][1:]]
+    assert (request, request_again, question) == (SUMMARY_REQUEST, SUMMARY_REQUEST, "così tanto?")
+    assert "settimana prima" in week
+    assert "mese prima" in month
+    assert len(model.seen[1]) == len(model.seen[0]) + 2  # they are told only once
+
+
 @pytest.mark.parametrize("button", [0, 1])
-def test_a_tap_does_not_hide_the_weekly_summary_from_the_model(play, button):
+def test_a_tap_does_not_hide_the_summary_from_the_model(play, button):
     chat = FakeChat(ANNA)
     model = ScriptedModel(calls(("add_personal_expense", PERSONAL_ARGS)), "sì")
 
     async def scenario(bot):
         await bot.on_message(written(chat, ANNA, "libro 20"), CONTEXT)
-        await start_week(bot, chat)
+        await start_summary(bot, chat)
         await bot.on_tap(tapped(chat, ANNA, chat.sent[0], button), CONTEXT)
         await bot.on_message(written(chat, ANNA, "così tanto?"), CONTEXT)
 
@@ -912,7 +932,7 @@ def test_log_says_why_a_message_was_not_delivered(play, no_wait, caplog):
     chat.failures = [Forbidden("bot can't initiate conversation with a user")] * 10
 
     async def scenario(bot):
-        await start_week(bot, chat)
+        await start_summary(bot, chat)
         await asyncio.sleep(0.05)
 
     play(ScriptedModel(), scenario)
@@ -920,13 +940,13 @@ def test_log_says_why_a_message_was_not_delivered(play, no_wait, caplog):
     assert "not delivered: Forbidden: bot can't initiate conversation" in caplog.text
 
 
-def test_weekly_summary_is_a_text_when_the_table_is_not_sent(play, no_wait):
+def test_summary_is_a_text_when_the_table_is_not_sent(play, no_wait):
     chat = FakeChat(ANNA)
     chat.table_error = TimedOut()
     chat.failures = [TimedOut()]
 
     async def scenario(bot):
-        await start_week(bot, chat)
+        await start_summary(bot, chat)
         await asyncio.sleep(0.05)
 
     play(ScriptedModel(), scenario)

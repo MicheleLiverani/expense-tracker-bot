@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 from html import escape
+from typing import Literal
 
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -23,6 +24,7 @@ LISTED = 50  # expenses in all: Telegram allows 500 blocks in a message
 LONGEST_BAR = 12
 
 type Table = tuple[str, str]  # what the model reads, and the HTML that people see
+type Period = Literal["week", "month"]
 
 
 def build_category_table(
@@ -101,10 +103,15 @@ def build_category_table(
     return f"{_sum(expenses):.2f} {settings.locale.currency} in total. {totals}", html
 
 
-def build_weekly_table(
-    engine: Engine, settings: Settings, texts: Texts, owner: str | None, today: date
+def build_summary_table(
+    engine: Engine,
+    settings: Settings,
+    texts: Texts,
+    owner: str | None,
+    period: Period,
+    today: date,
 ) -> Table:
-    """Show the categories of the last complete week, and the change from the week before.
+    """Show the categories of the last complete week or month, and the change from the one before.
 
     The shared ones show the change of each category too.
 
@@ -118,25 +125,27 @@ def build_weekly_table(
         Gives the labels.
     owner : str or None
         Whose personal expenses to show. None shows the shared ones.
+    period : Period
+        Which one to show. Weeks start on Monday.
     today : date
-        Any day of the week after, which starts on Monday.
+        Any day of the week or month after.
 
     Returns
     -------
     Table
         Also when there are no expenses. Its text can take the place of the table.
     """
-    until = today - timedelta(days=today.isoweekday())
-    since = until - timedelta(days=6)
-    week_before = since - timedelta(days=7), until - timedelta(days=7)
+    since, until = _find_last(period, today)
+    earlier = _find_last(period, since)
     with Session(engine) as session:
         total = _sum(_load_expenses(session, settings, owner, since, until))
-        before = _sum(_load_expenses(session, settings, owner, *week_before))
+        before = _sum(_load_expenses(session, settings, owner, *earlier))
     amount = f"{_format_change(settings, total - before)} {settings.locale.currency}"
-    change = texts.table_change.format(amount=amount)
+    template = texts.table_change_week if period == "week" else texts.table_change_month
+    change = template.format(amount=amount)
     title = f"{_name_owner(texts, owner)}, {_name_period(settings, texts, since, until)}"
     line = f"{texts.table_total}: {format_money(settings, total)}"
-    previous = week_before if owner is None else None
+    previous = earlier if owner is None else None
     table = build_category_table(engine, settings, texts, owner, since, until, change, previous)
     empty = f"<h3>{escape(title)}</h3><p>{escape(line)}</p><p>{escape(change)}</p>"
     return f"{title}\n{line}\n{change}", table[1] if table else empty
@@ -272,6 +281,15 @@ def build_expense_table(
     if len(expenses) > LISTED:
         html += f"<footer>{escape(texts.table_newest.format(count=LISTED))}</footer>"
     return f"{len(expenses)} expenses, {total:.2f} {settings.locale.currency} in total", html
+
+
+def _find_last(period: Period, day: date) -> tuple[date, date]:
+    """Return the first and last day of the last week or month that ended before a day."""
+    if period == "week":
+        until = day - timedelta(days=day.isoweekday())
+        return until - timedelta(days=6), until
+    until = day - timedelta(days=day.day)
+    return until.replace(day=1), until
 
 
 def _load_expenses(

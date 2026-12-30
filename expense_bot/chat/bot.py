@@ -41,7 +41,7 @@ from expense_bot.agent.tools import ChatContext
 from expense_bot.chat.cards import render_card
 from expense_bot.config import Settings, Texts
 from expense_bot.db import PERSONAL, SHARED
-from expense_bot.reports.tables import build_weekly_table
+from expense_bot.reports.tables import Period, build_summary_table
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ CANCEL = "c"
 RESEND_DELAYS = (5, 10)  # seconds to wait before each new attempt
 TYPING_SECONDS = 4  # Telegram hides "typing" after 5
 # Comes before a summary in the history, which must start with a message of a person.
-SUMMARY_REQUEST = "Send the summary of last week."
+SUMMARY_REQUEST = "Send the last summary."
 
 
 def create_chat_context(
@@ -117,7 +117,7 @@ class Bot:
         self._marks: dict[str, str] = {}
         # What each chat read and the model has not seen yet.
         self._unanswered: dict[int, str] = {}  # instead of an answer
-        self._summaries: dict[int, str] = {}
+        self._summaries: dict[int, dict[Period, str]] = {}  # the last of each period
 
     async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Cancel open cards, then answer a new message."""
@@ -139,7 +139,7 @@ class Bot:
             # Without what the person read, the model would not know why the last request failed.
             if told := self._unanswered.pop(ctx.chat_id, None):
                 messages.append(AIMessage(told))
-            if summary := self._summaries.pop(ctx.chat_id, None):
+            for summary in self._summaries.pop(ctx.chat_id, {}).values():
                 messages += [HumanMessage(SUMMARY_REQUEST), AIMessage(summary)]
             messages.append(HumanMessage(content))
             try:
@@ -223,12 +223,14 @@ class Bot:
         self._unanswered[ctx.chat_id] = text
         await self._send_surely(chat, text, context)
 
-    async def send_weekly_summary(self, context: Any) -> None:
-        """Send the expenses of the last week: personal ones to a person, shared ones to the group."""
-        chat_id, person = context.job.chat_id, context.job.data
+    async def send_summary(self, context: Any) -> None:
+        """Send the last week or month: personal expenses to a person, shared ones to the group."""
+        chat_id, (period, person) = context.job.chat_id, context.job.data
         today = self._settings.locale.get_local_day(datetime.now(UTC))
-        text, html = build_weekly_table(self._engine, self._settings, self._texts, person, today)
-        self._summaries[chat_id] = text
+        text, html = build_summary_table(
+            self._engine, self._settings, self._texts, person, period, today
+        )
+        self._summaries.setdefault(chat_id, {})[period] = text
         chat = Chat(chat_id, Chat.PRIVATE if person else Chat.GROUP)
         chat.set_bot(context.bot)
         try:

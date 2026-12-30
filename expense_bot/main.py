@@ -20,7 +20,9 @@ from expense_bot.db import make_engine
 logger = logging.getLogger(__name__)
 
 MONDAY = 1  # the library counts from Sunday
-SUMMARY_HOUR = 9
+WEEKLY_TIME = time(9)
+MONTHLY_TIME = time(9, 1)  # on the 1st, which can be a Monday: one summary after the other
+LATE = {"misfire_grace_time": None}  # late is better than never
 
 
 def build_request() -> HTTPXRequest:
@@ -58,16 +60,25 @@ def main() -> None:
         application.add_handler(MessageHandler(message_filter, bot.on_message))
         application.add_handler(CallbackQueryHandler(bot.on_tap))
         application.add_error_handler(bot.on_error)
+        queue = cast("JobQueue", application.job_queue)
         # A private chat has the same id as the person. The group is for both.
         chats = {person.id: person.name for person in settings.people.both}
         for chat_id, person in (chats | {settings.telegram.group_id: None}).items():
-            cast("JobQueue", application.job_queue).run_daily(
-                bot.send_weekly_summary,
-                time(SUMMARY_HOUR, tzinfo=settings.locale.timezone),
+            queue.run_daily(
+                bot.send_summary,
+                WEEKLY_TIME.replace(tzinfo=settings.locale.timezone),
                 days=(MONDAY,),
                 chat_id=chat_id,
-                data=person,
-                job_kwargs={"misfire_grace_time": None},  # late is better than never
+                data=("week", person),
+                job_kwargs=LATE,
+            )
+            queue.run_monthly(
+                bot.send_summary,
+                MONTHLY_TIME.replace(tzinfo=settings.locale.timezone),
+                day=1,
+                chat_id=chat_id,
+                data=("month", person),
+                job_kwargs=LATE,
             )
         logger.info("Bot started")
 

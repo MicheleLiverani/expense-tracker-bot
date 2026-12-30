@@ -43,15 +43,21 @@ def test_main_starts_and_stops_the_bot(real_env, engine, monkeypatch):
     monkeypatch.setattr(Application, "run_polling", run)
     main()
     assert handled == ["on_message", "on_tap", "on_error"]
-    assert [(job.chat_id, job.data) for job in jobs] == [
-        (ANNA.chat_id, "Anna"),
-        (BRUNO.chat_id, "Bruno"),
-        (GROUP.chat_id, None),
-    ]
-    for job in jobs:
-        monday = job.job.trigger.get_next_fire_time(None, NOW)  # NOW is a Saturday
-        assert monday.isoformat() == "2026-12-28T09:00:00+01:00"
-        assert job.job.misfire_grace_time is None  # late is better than never
+    monday, first = "2026-12-28T09:00:00+01:00", "2027-01-01T09:01:00+01:00"
+    planned = {
+        (job.chat_id, *job.data, job.job.trigger.get_next_fire_time(None, NOW).isoformat())
+        for job in jobs
+    }
+    assert planned == {
+        (ANNA.chat_id, "week", "Anna", monday),
+        (BRUNO.chat_id, "week", "Bruno", monday),
+        (GROUP.chat_id, "week", None, monday),
+        (ANNA.chat_id, "month", "Anna", first),
+        (BRUNO.chat_id, "month", "Bruno", first),
+        (GROUP.chat_id, "month", None, first),
+    }
+    assert len(jobs) == 6
+    assert {job.job.misfire_grace_time for job in jobs} == {None}  # late is better than never
     compact.assert_awaited_once()
     # Their lower levels can log the token of the bot.
     assert [library.level for library in libraries] == [logging.WARNING] * 2

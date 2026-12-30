@@ -262,7 +262,8 @@ class Texts(BaseModel):
     table_subcategories: str
     table_count: str
     table_difference: str
-    table_change: str
+    table_change_week: str
+    table_change_month: str
     table_in_progress: str
     table_average: str
     table_highest: str
