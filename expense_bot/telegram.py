@@ -269,6 +269,9 @@ class Bot:
             if outcome is None:
                 raise
             return outcome, error
+        # An older failure would come after this result, as if the save had failed.
+        if not output.interrupts:
+            self._unanswered.pop(ctx.chat_id, None)
         new = tuple(card for card in output.interrupts if card.id not in open_before)
         outcome = find_outcome(output.value["messages"], call_id) or "failed"
         return outcome, replace(output, interrupts=new)
