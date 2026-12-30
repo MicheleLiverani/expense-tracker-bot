@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import shutil
-from collections import defaultdict
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import replace
@@ -63,6 +62,8 @@ RESEND_DELAYS = (5, 10)  # seconds to wait before each new attempt
 TYPING_SECONDS = 4  # Telegram hides "typing" after 5
 MONDAY = 1  # the library counts from Sunday
 SUMMARY_HOUR = 9
+# Comes before a summary in the history, which must start with a message of a person.
+SUMMARY_REQUEST = "Send me the summary of my last week."
 
 
 def create_chat_context(
@@ -126,8 +127,9 @@ class Bot:
         self._card_messages: dict[str, Message] = {}  # open cards, to mark them when superseded
         # Decided cards, to repeat the outcome on a second tap. One that is still open may be saved.
         self._marks: dict[str, str] = {}
-        # What each chat read since its last message, and the model did not write.
-        self._unseen: defaultdict[int, list[str]] = defaultdict(list)
+        # What each chat read and the model has not seen yet.
+        self._unanswered: dict[int, str] = {}  # instead of an answer
+        self._summaries: dict[int, str] = {}
 
     async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Cancel open cards, then answer a new message."""
@@ -145,9 +147,13 @@ class Bot:
         content = f"{ctx.person}: {message.text}" if ctx.kind == SHARED else message.text
         async with _show_typing(chat):
             await self._cancel_open_cards(ctx)
-            # Without them the model would not know, for example, why the last request failed.
-            unseen = [AIMessage(text) for text in self._unseen.pop(ctx.chat_id, [])]
-            messages: list[AnyMessage] = [*unseen, HumanMessage(content)]
+            messages: list[AnyMessage] = []
+            # Without what the person read, the model would not know why the last request failed.
+            if told := self._unanswered.pop(ctx.chat_id, None):
+                messages.append(AIMessage(told))
+            if summary := self._summaries.pop(ctx.chat_id, None):
+                messages += [HumanMessage(SUMMARY_REQUEST), AIMessage(summary)]
+            messages.append(HumanMessage(content))
             output = await run_agent(self._agent, self._settings, ctx, {"messages": messages})
         await self._send_answer(chat, ctx, output)
 
@@ -208,7 +214,7 @@ class Bot:
                 text = template.format(card=_add_mark(query, mark))
                 # The model knows the card already, and could learn to write "saved" by itself.
                 told = template.format(card="").strip()
-            self._unseen[ctx.chat_id] = [told]  # it replaces an older failure
+            self._unanswered[ctx.chat_id] = told
             await self._send_surely(chat, text, context)
 
     async def on_error(self, update: object, context: Any) -> None:
@@ -220,7 +226,7 @@ class Bot:
         chat, ctx = allowed
         _log_failure(context.error, ctx)
         text = self._explain(context.error)
-        self._unseen[ctx.chat_id].append(text)
+        self._unanswered[ctx.chat_id] = text
         await self._send_surely(chat, text, context)
 
     async def send_weekly_summary(self, context: Any) -> None:
@@ -228,7 +234,7 @@ class Bot:
         chat_id, person = context.job.chat_id, context.job.data
         today = self._settings.locale.get_local_day(datetime.now(UTC))
         text = build_weekly_summary(self._engine, self._settings, self._texts, person, today)
-        self._unseen[chat_id].append(text)
+        self._summaries[chat_id] = text
         chat = Chat(chat_id, Chat.PRIVATE)
         chat.set_bot(context.bot)
         await self._send_surely(chat, text, context)
@@ -286,7 +292,7 @@ class Bot:
             return outcome, error
         # An older failure would come after this result, as if the save had failed.
         if not output.interrupts:
-            self._unseen.pop(ctx.chat_id, None)
+            self._unanswered.pop(ctx.chat_id, None)
         new = tuple(card for card in output.interrupts if card.id not in open_before)
         outcome = find_outcome(output.value["messages"], call_id) or "failed"
         return outcome, replace(output, interrupts=new)
@@ -435,12 +441,16 @@ def _add_mark(query: CallbackQuery, mark: str) -> str:
 
 async def _send_later(chat: Chat, text: str) -> None:
     """Send a text again after each delay, until it arrives."""
+    reason = ""
     for delay in RESEND_DELAYS:
         await asyncio.sleep(delay)
-        with suppress(TelegramError):
+        try:
             await chat.send_message(text)
+        except TelegramError as error:
+            reason = f"{type(error).__name__}: {error}"
+        else:
             return
-    logger.warning("Telegram not reachable: a message was not delivered")
+    logger.warning("A message was not delivered: %s", reason)
 
 
 def build_request() -> HTTPXRequest:
@@ -485,7 +495,7 @@ def main() -> None:
                 days=(MONDAY,),
                 chat_id=person.id,  # a private chat has the same id as the person
                 data=person.name,
-                job_kwargs={"misfire_grace_time": None},  # send it even if the computer was asleep
+                job_kwargs={"misfire_grace_time": None},  # late is better than never
             )
         logger.info("Bot started")
 

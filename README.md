@@ -8,8 +8,9 @@ expense. Nothing is saved until one of you taps **Salva**.
   the group. The Excel file you get here has everything you bear in a period: your personal
   expenses and your share of the shared ones, whoever paid.
 - **Every Monday at 9:00:** each of you gets, in the private chat, the total of your personal expenses
-  of the last week, by category, and the change from the week before. If the bot is off at that time,
-  that week is skipped.
+  of the last week, by category, and the change from the week before. Press **Start** in
+  your private chat once, or Telegram does not let the bot write first. If the bot is off at that
+  time, that week is skipped. If its computer goes to sleep during the week, the message comes late.
 - The Excel files include both the first and the last day you ask for.
 - Both of you can ask about everything, including each other's personal expenses.
 - To correct a proposal, write the correction. A saved expense can only be

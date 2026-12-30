@@ -48,7 +48,7 @@ with a reason. `telegram.py` picks the text (`model_<reason>` in `texts.yaml`) a
 other exception must keep its traceback, so add to the known ones explicitly. Only `busy` is retried,
 inside the deadline of the whole message (`ChatContext.deadline`), which never interrupts a tool.
 After a tap on save, never tell the person to try again unless the save failed. What the person reads
-instead of an answer goes in the history before their next message (`_unseen`), so the model knows
+instead of an answer goes in the history before their next message (`_unanswered`), so the model knows
 why the request failed. It waits in memory, so a restart loses it.
 
 **Tools per chat.** `WRITE_TOOLS_BY_KIND` and `READ_TOOLS_BY_KIND` in `tools.py` are the allowlist.
@@ -62,8 +62,9 @@ paybacks, group) and `build_personal_report` (what the sender bears, whoever pai
 only choose rows and totals, and `_write_file` writes both.
 
 **Weekly summary.** `main` adds one job per person to the `JobQueue` of python-telegram-bot, for Monday
-at 9:00 in the configured timezone. `summary.py` writes the text without the model. Jobs live in memory,
-so a Monday with the bot off is skipped.
+at 9:00 in the configured timezone. `summary.py` writes the text without the model, which reads it before
+the next message of that person, as the answer to a request (`_summaries`). Jobs live in memory, so a
+Monday with the bot off is skipped.
 
 **The model's SQL.** `query_expenses` runs model-written SQL through `queries.py` on a read-only
 connection with row and time limits. The system prompt gets the schema from the SQLAlchemy tables, so
