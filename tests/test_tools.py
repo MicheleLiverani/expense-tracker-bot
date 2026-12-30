@@ -164,6 +164,27 @@ def test_model_knows_that_both_days_are_included(run, add, tools, ctx, name):
         assert "included" in tools[name].args[argument]["description"]
 
 
+@pytest.mark.parametrize(
+    ("period", "days"),
+    [
+        ({}, "from 2026-12-01 to 2026-12-26"),
+        ({"since": "2026-11-15"}, "from 2026-11-15 to 2026-12-26"),
+        ({"until": "2026-11-15"}, "from 2026-11-01 to 2026-11-15"),
+    ],
+)
+def test_default_period(run, period, days):
+    assert f"{days}, both included" in run(GROUP, "export_shared_report", **period).content
+
+
+@pytest.mark.parametrize(
+    "period", [{"since": "2026-12-20", "until": "2026-12-10"}, {"since": "2027-01-01"}]
+)
+def test_period_that_ends_before_it_starts_is_explained(run, add, period):
+    add()
+    with pytest.raises(InvalidCallError, match="after its last day"):
+        run(GROUP, "export_shared_report", **period)
+
+
 @pytest.mark.parametrize(("ctx", "share"), [(ANNA, 12.8), (BRUNO, 7.2)])
 def test_personal_report_is_the_one_of_the_sender(run, add, ctx, share):
     add()
