@@ -6,8 +6,8 @@ import pytest
 from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER, REFERENCE
-from expense_bot.db import Expense, Settlement, compute_balance
-from expense_bot.report import build_personal_report, build_shared_report
+from expense_bot.db import Expense, Settlement, Subcategory, compute_balance, find_by_name
+from expense_bot.report import _list_personal_cells, build_personal_report, build_shared_report
 
 DAY = date(2026, 12, 26)
 
@@ -367,6 +367,26 @@ def test_personal_report_is_sorted_by_day_and_includes_both_ends(personal_report
     add(occurred_on=date(2027, 1, 1))
     (_header, *entries), _summary, _notes = read_sections(personal_report())
     assert [entry[1] for entry in entries] == ["1", "15", "31"]
+
+
+def test_edit_during_the_personal_export_is_not_half_seen(
+    personal_report, engine, add, monkeypatch
+):
+    moved = add(subcategory="Hobby")
+
+    def edit_then_list(*args):
+        with Session(engine) as admin, admin.begin():
+            hobby = find_by_name(admin, Subcategory, "Hobby")
+            admin.get_one(Expense, moved).subcategory = find_by_name(
+                admin, Subcategory, "Supermercato"
+            )
+            admin.flush()
+            admin.delete(hobby)
+        return _list_personal_cells(*args)
+
+    monkeypatch.setattr("expense_bot.report._list_personal_cells", edit_then_list)
+    (_header, entry), _summary, _notes = read_sections(personal_report())
+    assert entry[7:] == HOBBY
 
 
 def test_personal_report_formats_and_colours(report, personal_report, one_of_each):
