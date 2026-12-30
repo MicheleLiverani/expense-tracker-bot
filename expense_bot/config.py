@@ -212,8 +212,15 @@ class Texts(BaseModel):
     error: str
     too_long: str
     report_name: str
-    report_headers: list[str] = Field(min_length=10, max_length=10)
+    report_headers: list[str] = Field(min_length=12, max_length=12)
     report_settlement: str
+    report_expenses_total: str
+    report_settlements_total: str
+    report_opening: str
+    report_closing: str
+    report_debt: str
+    report_even: str
+    report_notes: list[str]
 
 
 def load_texts(config_dir: Path) -> Texts:

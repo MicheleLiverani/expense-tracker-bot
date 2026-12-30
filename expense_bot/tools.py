@@ -184,7 +184,11 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         since: Annotated[Day | None, Field(description="First day. Default: the 1st")] = None,
         until: Annotated[Day | None, Field(description="Last day. Default: today")] = None,
     ) -> tuple[str, str | None]:
-        """Send the Excel file with shared expenses and paybacks of a period."""
+        """Send the Excel file with shared expenses and paybacks of a period.
+
+        It also has what each person owes and paid in the period, and the balance at its start
+        and at its end.
+        """
         last = until or runtime.context.today
         first = since or last.replace(day=1)
         path = build_report(engine, settings, texts, first, last)

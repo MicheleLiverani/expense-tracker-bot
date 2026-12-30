@@ -227,6 +227,17 @@ def test_balance(session, add):
     assert compute_balance(session) == D("-5.00")
 
 
+def test_balance_before_a_day(session, add):
+    add("20.00", occurred_on=date(2026, 12, 1))
+    add("20.00", occurred_on=date(2026, 12, 2))
+    session.add(Settlement(occurred_on=date(2026, 12, 1), amount=D("1.00"), person=OTHER))
+    session.add(Settlement(occurred_on=date(2026, 12, 2), amount=D("1.00"), person=OTHER))
+    session.commit()
+    assert compute_balance(session, before=date(2026, 12, 1)) == 0
+    assert compute_balance(session, before=date(2026, 12, 2)) == D("6.20")
+    assert compute_balance(session) == D("12.40")
+
+
 @pytest.mark.parametrize("amount", ["0", "-5"])
 def test_non_positive_amount_rejected(session, add, amount):
     with pytest.raises(IntegrityError):
