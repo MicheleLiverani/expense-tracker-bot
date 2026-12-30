@@ -41,11 +41,15 @@ nobody sees a card with invalid values, and the card shows exactly the arguments
 `stop_after_decision` ends the run without another model call when all writes were saved or one was
 cancelled. `trim` also repairs tool calls that lost their result, because providers reject them.
 
-**Tools per chat.** `WRITE_TOOLS_BY_KIND` and `READ_TOOLS` in `tools.py` are the allowlist. It is
-applied twice: when tools are offered to the model, and again when one is called. A new tool must be
-listed there or it is refused; a listed write tool gets validation and approval automatically, but
-`render_card` must know how to draw it. Raise `InvalidCallError` for mistakes the model can correct;
-any other exception is logged and hidden from it.
+**Tools per chat.** `WRITE_TOOLS_BY_KIND` and `READ_TOOLS_BY_KIND` in `tools.py` are the allowlist.
+It is applied twice: when tools are offered to the model, and again when one is called. A new tool
+must be listed there or it is refused; a listed write tool gets validation and approval
+automatically, but `render_card` must know how to draw it. Raise `InvalidCallError` for mistakes the
+model can correct; any other exception is logged and hidden from it.
+
+**Excel reports.** `report.py` has one report per kind of chat: `build_shared_report` (balance and
+paybacks, group) and `build_personal_report` (what the sender bears, whoever paid, private chat). They
+only choose rows and totals, and `_write_file` writes both.
 
 **The model's SQL.** `query_expenses` runs model-written SQL through `queries.py` on a read-only
 connection with row and time limits. The system prompt gets the schema from the SQLAlchemy tables, so

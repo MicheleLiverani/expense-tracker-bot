@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER, REFERENCE
 from expense_bot.db import Expense, Settlement, compute_balance
-from expense_bot.report import build_report
+from expense_bot.report import build_personal_report, build_shared_report
 
 DAY = date(2026, 12, 26)
 
@@ -15,10 +15,19 @@ DAY = date(2026, 12, 26)
 @pytest.fixture
 def report(engine, settings, texts):
     def _report(since=date(2026, 12, 1), until=date(2026, 12, 31)):
-        path = build_report(engine, settings, texts, since, until)
+        path = build_shared_report(engine, settings, texts, since, until)
         return path and openpyxl.load_workbook(path)
 
     return _report
+
+
+@pytest.fixture
+def personal_report(engine, settings, texts):
+    def _personal_report(person="Anna", since=date(2026, 12, 1), until=date(2026, 12, 31)):
+        path = build_personal_report(engine, settings, texts, person, since, until)
+        return path and openpyxl.load_workbook(path)
+
+    return _personal_report
 
 
 @pytest.fixture
@@ -32,21 +41,21 @@ def pay_back(engine):
     return _pay_back
 
 
+def read_sections(book):
+    """Read the rows of the table, of the summary and of the notes, separated by empty rows."""
+    found = [[]]
+    for row in book["EUR"].iter_rows(values_only=True):
+        if any(value is not None for value in row):
+            found[-1].append(row)
+        else:
+            found.append([])
+    table, summary, notes = found
+    return table, summary, notes
+
+
 @pytest.fixture
 def sections(report):
-    """Read the rows of the table, of the summary and of the notes, separated by empty rows."""
-
-    def _sections(**period):
-        found = [[]]
-        for row in report(**period)["EUR"].iter_rows(values_only=True):
-            if any(value is not None for value in row):
-                found[-1].append(row)
-            else:
-                found.append([])
-        table, summary, notes = found
-        return table, summary, notes
-
-    return _sections
+    return lambda **period: read_sections(report(**period))
 
 
 def move(day, description, amount):
@@ -238,7 +247,7 @@ def test_header_stays_visible_and_columns_fit_one_page(report, add):
 
 def test_file_name(engine, settings, texts, add):
     add()
-    path = build_report(engine, settings, texts, DAY, DAY)
+    path = build_shared_report(engine, settings, texts, DAY, DAY)
     assert path
     assert path.name == "spese_2026-12-26_2026-12-26.xlsx"
 
@@ -272,3 +281,116 @@ def test_text_starting_with_equals_is_not_a_formula(report, add):
     add(description="=1+1")
     cell = report()["EUR"]["B3"]
     assert (cell.value, cell.data_type) == ("=1+1", "s")
+
+
+@pytest.fixture
+def one_of_each(add):
+    """Save a shared expense paid by each person, and a personal expense of each."""
+    add("20.00", occurred_on=date(2026, 12, 1))
+    add("10.00", "Ristoranti e Bar", OTHER, description="Pizza", occurred_on=date(2026, 12, 2))
+    add("30.00", "Hobby", share_factor=Decimal(1), description="Libro")
+    add("40.00", "Hobby", OTHER, share_factor=Decimal(0), description="Regalo")
+
+
+FOOD = ("Spesa e Alimentari", "Supermercato")
+BAR = ("Tempo Libero e Svago", "Ristoranti e Bar")
+HOBBY = ("Tempo Libero e Svago", "Hobby")
+
+
+@pytest.mark.parametrize(
+    ("person", "rows", "totals"),
+    [
+        (
+            "Anna",
+            [
+                (datetime(2026, 12, 1), "Eurospin", "shared", 20, 0.6398, 12.8, "Anna", *FOOD),
+                (datetime(2026, 12, 2), "Pizza", "shared", 10, 0.5, 5, "Bruno", *BAR),
+                (datetime(2026, 12, 26), "Libro", "personal", 30, 1, 30, "Anna", *HOBBY),
+            ],
+            [30, 17.8, 47.8],
+        ),
+        (
+            "Bruno",
+            [
+                (datetime(2026, 12, 1), "Eurospin", "shared", 20, 0.3602, 7.2, "Anna", *FOOD),
+                (datetime(2026, 12, 2), "Pizza", "shared", 10, 0.5, 5, "Bruno", *BAR),
+                (datetime(2026, 12, 26), "Regalo", "personal", 40, 1, 40, "Bruno", *HOBBY),
+            ],
+            [40, 12.2, 52.2],
+        ),
+    ],
+)
+def test_personal_report_has_everything_a_person_bears(
+    personal_report, one_of_each, texts, person, rows, totals
+):
+    (header, *entries), summary, _notes = read_sections(personal_report(person))
+    assert header == (
+        "Data",
+        "Descrizione",
+        "Tipo",
+        "Totale",
+        f"% {person}",
+        f"Quota {person}",
+        "Pagato da",
+        "Categoria",
+        "Sottocategoria",
+    )
+    labels = {"shared": texts.shared, "personal": texts.personal}
+    assert entries == [(*row[:2], labels[row[2]], *row[3:]) for row in rows]
+    assert summary == [
+        (None, label, None, None, None, total, None, None, None)
+        for label, total in zip(
+            ["Totale spese personali", "Totale quote condivise", "Totale spese"],
+            totals,
+            strict=True,
+        )
+    ]
+
+
+def test_expense_paid_for_the_other_is_only_in_the_report_of_who_bears_it(personal_report, add):
+    add("99.00", "Ritenute d'Acconto", OTHER)
+    (_header, entry), _summary, _notes = read_sections(personal_report("Anna"))
+    assert entry[3:7] == (99, 1, 99, "Bruno")
+    assert personal_report("Bruno") is None
+
+
+def test_personal_report_without_expenses_is_none(personal_report, add, pay_back):
+    pay_back("5.00")
+    add(person=OTHER, share_factor=Decimal(0))
+    assert personal_report("Anna") is None
+
+
+def test_personal_report_is_sorted_by_day_and_includes_both_ends(personal_report, add):
+    for day in (31, 1, 15):
+        add(description=str(day), occurred_on=date(2026, 12, day))
+    add(occurred_on=date(2026, 11, 30))
+    add(occurred_on=date(2027, 1, 1))
+    (_header, *entries), _summary, _notes = read_sections(personal_report())
+    assert [entry[1] for entry in entries] == ["1", "15", "31"]
+
+
+def test_personal_report_formats_and_colours(report, personal_report, one_of_each):
+    shared, personal = report()["EUR"], personal_report()["EUR"]
+    assert [personal[f"{column}2"].number_format for column in "ADEF"] == [
+        "dd/mm/yyyy",
+        "#,##0.00",
+        "0.00%",
+        "#,##0.00",
+    ]
+    anna, bruno = (shared[cell].fill.fgColor.rgb for cell in ("E1", "F1"))
+    assert [personal[f"A{row}"].fill.fgColor.rgb for row in (2, 3, 4)] == [anna, bruno, anna]
+
+
+def test_personal_report_says_what_it_includes(personal_report, add):
+    add()
+    _table, _summary, notes = read_sections(personal_report("Bruno"))
+    (included,) = [row[1] for row in notes]
+    assert "Bruno" in included
+    assert "chiunque abbia pagato" in included
+
+
+def test_personal_report_file_name(engine, settings, texts, add):
+    add()
+    path = build_personal_report(engine, settings, texts, "Anna", DAY, DAY)
+    assert path
+    assert path.name == "mie_spese_2026-12-26_2026-12-26.xlsx"

@@ -1,6 +1,8 @@
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
+import openpyxl
 import pytest
 from langchain.tools import ToolRuntime
 from sqlalchemy import select
@@ -9,7 +11,7 @@ from sqlalchemy.orm import Session
 from expense_bot.config import OTHER, REFERENCE
 from expense_bot.db import Expense, Settlement, Subcategory
 from expense_bot.tools import (
-    READ_TOOLS,
+    READ_TOOLS_BY_KIND,
     WRITE_TOOLS,
     InvalidCallError,
     build_tools,
@@ -65,11 +67,22 @@ def rows(engine):
 
 
 def test_toolsets(tools):
-    assert set(tools) == READ_TOOLS | WRITE_TOOLS
+    assert set(tools) == WRITE_TOOLS.union(*READ_TOOLS_BY_KIND.values())
     allowed = {ctx.kind: {n for n in tools if is_allowed(n, ctx.kind)} for ctx in (GROUP, ANNA)}
     assert allowed == {
-        "shared": READ_TOOLS | {"add_shared_expense", "add_settlement"},
-        "personal": READ_TOOLS | {"add_personal_expense"},
+        "shared": {
+            "get_balance",
+            "query_expenses",
+            "export_shared_report",
+            "add_shared_expense",
+            "add_settlement",
+        },
+        "personal": {
+            "get_balance",
+            "query_expenses",
+            "export_personal_report",
+            "add_personal_expense",
+        },
     }
 
 
@@ -119,12 +132,29 @@ def test_query(run, add):
     assert "Eurospin" in run(ANNA, "query_expenses", sql="SELECT description FROM expenses").content
 
 
-def test_report_tool(run, add):
-    period = {"since": "2026-12-01", "until": "2026-12-31"}
-    assert run(GROUP, "export_report", **period).artifact is None
+@pytest.mark.parametrize(
+    ("ctx", "name", "file"),
+    [
+        (GROUP, "export_shared_report", "spese_2026-12-01_2026-12-26.xlsx"),
+        (ANNA, "export_personal_report", "mie_spese_2026-12-01_2026-12-26.xlsx"),
+    ],
+)
+def test_report_tools(run, add, ctx, name, file):
+    result = run(ctx, name)
+    assert result.artifact is None
+    assert "No file was sent" in result.content
     add()
-    path = run(ANNA, "export_report", **period).artifact
-    assert path.endswith(".xlsx")
+    assert Path(run(ctx, name).artifact).name == file  # from the 1st to today
+    november = {"since": "2026-11-01", "until": "2026-11-30"}
+    assert run(ctx, name, **november).artifact is None
+
+
+@pytest.mark.parametrize(("ctx", "share"), [(ANNA, 12.8), (BRUNO, 7.2)])
+def test_personal_report_is_the_one_of_the_sender(run, add, ctx, share):
+    add()
+    sheet = openpyxl.load_workbook(run(ctx, "export_personal_report").artifact)["EUR"]
+    assert sheet["F1"].value == f"Quota {ctx.person}"
+    assert sheet["F2"].value == share
 
 
 def test_check_cleans_arguments(check):

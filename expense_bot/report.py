@@ -1,6 +1,7 @@
-"""Excel report of shared expenses and paybacks."""
+"""Excel reports: one of the shared expenses and paybacks, one of what a person bears."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -14,11 +15,12 @@ from openpyxl.worksheet.worksheet import Worksheet
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from expense_bot.config import OTHER, REFERENCE, Settings, Texts
+from expense_bot.config import OTHER, REFERENCE, Role, Settings, Texts
 from expense_bot.db import Expense, Settlement, compute_balance
 
-PAID_BY_REFERENCE = PatternFill("solid", fgColor="ADD8E6")
-PAID_BY_OTHER = PatternFill("solid", fgColor="FFC0CB")
+BLUE = PatternFill("solid", fgColor="ADD8E6")
+PINK = PatternFill("solid", fgColor="FFC0CB")
+FILL_BY_PAYER: dict[str, PatternFill] = {REFERENCE: BLUE, OTHER: PINK}
 BOLD = Font(name="Calibri", size=11, bold=True)
 CENTRED = Alignment(horizontal="center", vertical="center", wrap_text=True)
 WRAPPED = Alignment(vertical="top", wrap_text=True)
@@ -28,26 +30,47 @@ TEXT = "General"
 MONEY = "#,##0.00"
 PERCENT = "0.00%"
 # Width in characters, number format and header colour, in the order of the headers.
-COLUMNS = (
+type Column = tuple[int, str, PatternFill | None]
+SHARED_COLUMNS: tuple[Column, ...] = (
     (12, DAY, None),
     (40, TEXT, None),
     (11, MONEY, None),
     (9, PERCENT, None),
-    (11, MONEY, PAID_BY_REFERENCE),
-    (11, MONEY, PAID_BY_OTHER),
-    (11, MONEY, PAID_BY_REFERENCE),
-    (11, MONEY, PAID_BY_OTHER),
-    (12, MONEY, PAID_BY_REFERENCE),
-    (12, MONEY, PAID_BY_OTHER),
+    (11, MONEY, BLUE),
+    (11, MONEY, PINK),
+    (11, MONEY, BLUE),
+    (11, MONEY, PINK),
+    (12, MONEY, BLUE),
+    (12, MONEY, PINK),
+    (26, TEXT, None),
+    (30, TEXT, None),
+)
+PERSONAL_COLUMNS: tuple[Column, ...] = (
+    (12, DAY, None),
+    (40, TEXT, None),
+    (16, TEXT, None),
+    (11, MONEY, None),
+    (9, PERCENT, None),
+    (11, MONEY, None),
+    (14, TEXT, None),
     (26, TEXT, None),
     (30, TEXT, None),
 )
 
 
-def build_report(
+@dataclass(frozen=True)
+class _Row:
+    """A row of the table or of the summary, with one cell per column."""
+
+    cells: Sequence[object]
+    fill: PatternFill | None = None
+    bold: bool = False
+
+
+def build_shared_report(
     engine: Engine, settings: Settings, texts: Texts, since: date, until: date
 ) -> Path | None:
-    """Write the report.
+    """Write the report of the shared expenses and paybacks.
 
     Each row gives what it adds to the balance: for an expense, what a person paid minus their
     share. The first row is the balance before the period, so every column adds up to the summary
@@ -87,40 +110,126 @@ def build_report(
         opening = compute_balance(session, before=since)
         repaid = sum(payback.balance_change for payback in paybacks)
         closing = opening + sum(entry.balance_change for entry in entries)
-
-        book = Workbook()
-        sheet = book.worksheets[0]
-        sheet.title = settings.locale.currency
-        _append_header(sheet, settings, texts)
-        label = _describe_balance(texts.report_opening, opening, settings, texts)
-        _append_row(sheet, _list_change_cells(since, label, opening), bold=True)
-        for entry in entries:
-            _append_entry(sheet, entry, settings, texts)
-
-        sheet.append([])
-        label = _describe_balance(texts.report_closing, closing, settings, texts)
-        for cells in (
+        first_label = _describe_balance(texts.report_opening, opening, settings, texts)
+        last_label = _describe_balance(texts.report_closing, closing, settings, texts)
+        rows = [_Row(_list_change_cells(since, first_label, opening), bold=True)]
+        rows += [_build_entry_row(entry, settings, texts) for entry in entries]
+        summary = [
             _list_change_cells(None, texts.report_opening, opening),
             _list_total_cells(expenses, texts),
             _list_change_cells(None, texts.report_settlements_total, repaid),
-            _list_change_cells(until, label, closing),
-        ):
-            _append_row(sheet, cells, bold=True)
+            _list_change_cells(until, last_label, closing),
+        ]
 
-        sheet.append([])
-        for note in texts.report_notes:
-            sheet.append([None, note])
+    reference, other = settings.people.names
+    return _write_file(
+        name=texts.shared_report_name.format(since=since, until=until),
+        currency=settings.locale.currency,
+        columns=SHARED_COLUMNS,
+        headers=[h.format(reference=reference, other=other) for h in texts.shared_report_headers],
+        rows=rows,
+        summary=summary,
+        notes=texts.shared_report_notes,
+    )
 
-    path = Path(mkdtemp()) / texts.report_name.format(since=since, until=until)
+
+def build_personal_report(
+    engine: Engine, settings: Settings, texts: Texts, person: str, since: date, until: date
+) -> Path | None:
+    """Write the report of every expense a person bears, whoever paid.
+
+    It has their personal expenses and their share of the shared ones. An expense they paid but do
+    not bear at all is left out, and so are paybacks.
+
+    Parameters
+    ----------
+    engine : Engine
+        The expenses database.
+    settings : Settings
+        Gives the two people and the currency, which names the sheet.
+    texts : Texts
+        Gives the file name, the headers, the labels and the notes.
+    person : str
+        Name of the person.
+    since, until : date
+        First and last day, both included.
+
+    Returns
+    -------
+    Path or None
+        The file, in its own temporary folder, or None when there is nothing to report.
+    """
+    role = settings.people.get_role(person)
+    share = Expense.share_reference if role == REFERENCE else Expense.share_other
+    with Session(engine) as session:
+        found = session.execute(
+            select(Expense, share)
+            .where(Expense.occurred_on.between(since, until))
+            .where(share > 0)
+            .order_by(Expense.occurred_on, Expense.created_at)
+        ).all()
+        if not found:
+            return None
+
+        rows = [
+            _Row(
+                _list_personal_cells(expense, role, due, settings, texts),
+                FILL_BY_PAYER[expense.person],
+            )
+            for expense, due in found
+        ]
+        personal = sum(due for expense, due in found if expense.is_personal)
+        total = sum(due for _, due in found)
+
+    totals = (
+        (texts.report_personal_total, personal),
+        (texts.report_shared_total, total - personal),
+        (texts.report_expenses_total, total),
+    )
+    return _write_file(
+        name=texts.personal_report_name.format(since=since, until=until),
+        currency=settings.locale.currency,
+        columns=PERSONAL_COLUMNS,
+        headers=[header.format(person=person) for header in texts.personal_report_headers],
+        rows=rows,
+        summary=[[None, label, *[None] * 3, due, *[None] * 3] for label, due in totals],
+        notes=[note.format(person=person) for note in texts.personal_report_notes],
+    )
+
+
+def _write_file(
+    *,
+    name: str,
+    currency: str,
+    columns: Sequence[Column],
+    headers: Sequence[str],
+    rows: Sequence[_Row],
+    summary: Sequence[Sequence[object]],
+    notes: Sequence[str],
+) -> Path:
+    """Write the table, the summary under it and the notes, in a new temporary folder."""
+    book = Workbook()
+    sheet = book.worksheets[0]
+    sheet.title = currency
+    _append_header(sheet, columns, headers)
+    for row in rows:
+        _append_row(sheet, columns, row)
+    sheet.append([])
+    for cells in summary:
+        _append_row(sheet, columns, _Row(cells, bold=True))
+    sheet.append([])
+    for note in notes:
+        sheet.append([None, note])
+
+    path = Path(mkdtemp()) / name
     book.save(path)
     return path
 
 
-def _append_header(sheet: Worksheet, settings: Settings, texts: Texts) -> None:
+def _append_header(sheet: Worksheet, columns: Sequence[Column], headers: Sequence[str]) -> None:
     """Add the header, and set up the columns and the printed page."""
-    reference, other = settings.people.names
-    sheet.append([h.format(reference=reference, other=other) for h in texts.report_headers])
-    for cell, (width, _, fill) in zip(sheet[1], COLUMNS, strict=True):
+    sheet.append(headers)
+    for cell, (width, _, fill) in zip(sheet[1], columns, strict=True):
         sheet.column_dimensions[cell.column_letter].width = width
         cell.font = BOLD
         cell.alignment = CENTRED
@@ -134,45 +243,38 @@ def _append_header(sheet: Worksheet, settings: Settings, texts: Texts) -> None:
     sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
 
 
-def _append_entry(
-    sheet: Worksheet, entry: Expense | Settlement, settings: Settings, texts: Texts
-) -> None:
-    """Add an expense or a payback, coloured by who paid."""
-    by_reference = entry.person == REFERENCE
-    fill = PAID_BY_REFERENCE if by_reference else PAID_BY_OTHER
-    if isinstance(entry, Expense):
-        _append_row(sheet, _list_expense_cells(entry), fill=fill)
-        return
-    reference, other = settings.people.names
-    payer, payee = (reference, other) if by_reference else (other, reference)
-    line = texts.settlement_line.format(payer=payer, payee=payee)
-    label = f"{texts.report_settlement}: {line}"
-    cells = _list_change_cells(entry.occurred_on, label, entry.balance_change)
-    _append_row(sheet, cells, fill=fill, bold=True)
-
-
-def _append_row(
-    sheet: Worksheet, cells: list[object], fill: PatternFill | None = None, bold: bool = False
-) -> None:
+def _append_row(sheet: Worksheet, columns: Sequence[Column], row: _Row) -> None:
     """Add one row of the table or of the summary."""
-    sheet.append(cells)
-    for cell, (_, number_format, _) in zip(sheet[sheet.max_row], COLUMNS, strict=True):
+    sheet.append([ILLEGAL_CHARACTERS_RE.sub("", c) if isinstance(c, str) else c for c in row.cells])
+    for cell, (_, number_format, _) in zip(sheet[sheet.max_row], columns, strict=True):
         cell.number_format = number_format
         cell.alignment = WRAPPED
-        if fill:
-            cell.fill = fill
-        if bold:
+        if row.fill:
+            cell.fill = row.fill
+        if row.bold:
             cell.font = BOLD
         if cell.data_type == "f":  # text such as "=1+1" is not a formula
             cell.data_type = "s"
 
 
-def _list_expense_cells(expense: Expense) -> list[object]:
-    """Return the cells of an expense. The person who did not pay has an empty cell."""
+def _build_entry_row(entry: Expense | Settlement, settings: Settings, texts: Texts) -> _Row:
+    """Return the row of an expense or a payback, coloured by who paid."""
+    fill = FILL_BY_PAYER[entry.person]
+    if isinstance(entry, Expense):
+        return _Row(_list_shared_cells(entry), fill)
+    reference, other = settings.people.names
+    payer, payee = (reference, other) if entry.person == REFERENCE else (other, reference)
+    line = texts.settlement_line.format(payer=payer, payee=payee)
+    label = f"{texts.report_settlement}: {line}"
+    return _Row(_list_change_cells(entry.occurred_on, label, entry.balance_change), fill, bold=True)
+
+
+def _list_shared_cells(expense: Expense) -> list[object]:
+    """Return the cells of the shared report. The person who did not pay has an empty cell."""
     by_reference = expense.person == REFERENCE
     return [
         expense.occurred_on,
-        ILLEGAL_CHARACTERS_RE.sub("", expense.description),
+        expense.description,
         expense.amount,
         expense.share_factor,
         expense.share_reference,
@@ -181,6 +283,24 @@ def _list_expense_cells(expense: Expense) -> list[object]:
         None if by_reference else expense.amount,
         expense.balance_change,
         -expense.balance_change,
+        expense.subcategory.category.name,
+        expense.subcategory.name,
+    ]
+
+
+def _list_personal_cells(
+    expense: Expense, role: Role, due: Decimal, settings: Settings, texts: Texts
+) -> list[object]:
+    """Return the cells of the report of the person with this role, who bears the due part."""
+    reference, other = settings.people.names
+    return [
+        expense.occurred_on,
+        expense.description,
+        texts.personal if expense.is_personal else texts.shared,
+        expense.amount,
+        expense.share_factor if role == REFERENCE else 1 - expense.share_factor,
+        due,
+        reference if expense.person == REFERENCE else other,
         expense.subcategory.category.name,
         expense.subcategory.name,
     ]

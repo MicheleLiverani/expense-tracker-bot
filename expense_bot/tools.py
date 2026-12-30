@@ -1,7 +1,10 @@
 """Tools the agent can call, and the checks made before a write reaches a person."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
+from pathlib import Path
 from typing import Annotated, Any
 
 from langchain.tools import ToolRuntime, tool
@@ -25,9 +28,12 @@ from expense_bot.db import (
     to_money,
 )
 from expense_bot.queries import run_query
-from expense_bot.report import build_report
+from expense_bot.report import build_personal_report, build_shared_report
 
-READ_TOOLS = frozenset({"get_balance", "query_expenses", "export_report"})
+READ_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
+    SHARED: frozenset({"get_balance", "query_expenses", "export_shared_report"}),
+    PERSONAL: frozenset({"get_balance", "query_expenses", "export_personal_report"}),
+}
 WRITE_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
     SHARED: frozenset({"add_shared_expense", "add_settlement"}),
     PERSONAL: frozenset({"add_personal_expense"}),
@@ -40,6 +46,8 @@ Amount = Annotated[
 Subcat = Annotated[str, Field(description="Exact name from the list of subcategories")]
 Payer = Annotated[str, Field(description="Name of the person who paid")]
 Day = Annotated[date, Field(description="YYYY-MM-DD")]
+Since = Annotated[Day | None, Field(description="First day. Default: the 1st")]
+Until = Annotated[Day | None, Field(description="Last day. Default: today")]
 Description = Annotated[str, Field(max_length=200, description="Shop or short label")]
 
 
@@ -74,7 +82,19 @@ class InvalidCallError(Exception):
 
 def is_allowed(tool_name: str, kind: Kind) -> bool:
     """Tell whether a kind of chat can use a tool. A tool that is not listed is refused."""
-    return tool_name in READ_TOOLS | WRITE_TOOLS_BY_KIND[kind]
+    return tool_name in READ_TOOLS_BY_KIND[kind] | WRITE_TOOLS_BY_KIND[kind]
+
+
+def _export_report(
+    build: Callable[[date, date], Path | None], today: date, since: date | None, until: date | None
+) -> tuple[str, str | None]:
+    """Build a report, and return what to tell the model and the file to send, if any."""
+    last = until or today
+    first = since or last.replace(day=1)
+    path = build(first, last)
+    if path is None:
+        return f"Nothing to report from {first} to {last}. No file was sent.", None
+    return f"The file from {first} to {last} is being sent.", str(path)
 
 
 def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTool]:
@@ -89,7 +109,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
     settings : Settings
         Gives people, currency and limits.
     texts : Texts
-        Used by the Excel report.
+        Used by the Excel reports.
 
     Returns
     -------
@@ -179,22 +199,28 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         return run_query(settings, sql)
 
     @tool(response_format="content_and_artifact")
-    def export_report(
-        runtime: ToolRuntime[ChatContext],
-        since: Annotated[Day | None, Field(description="First day. Default: the 1st")] = None,
-        until: Annotated[Day | None, Field(description="Last day. Default: today")] = None,
+    def export_shared_report(
+        runtime: ToolRuntime[ChatContext], since: Since = None, until: Until = None
     ) -> tuple[str, str | None]:
         """Send the Excel file with shared expenses and paybacks of a period.
 
         It also has what each person owes and paid in the period, and the balance at its start
         and at its end.
         """
-        last = until or runtime.context.today
-        first = since or last.replace(day=1)
-        path = build_report(engine, settings, texts, first, last)
-        if path is None:
-            return f"No shared expenses from {first} to {last}. No file was sent.", None
-        return f"The file from {first} to {last} is being sent.", str(path)
+        build = partial(build_shared_report, engine, settings, texts)
+        return _export_report(build, runtime.context.today, since, until)
+
+    @tool(response_format="content_and_artifact")
+    def export_personal_report(
+        runtime: ToolRuntime[ChatContext], since: Since = None, until: Until = None
+    ) -> tuple[str, str | None]:
+        """Send the Excel file with every expense the sender bears in a period.
+
+        It has their personal expenses and their share of the shared ones, whoever paid. It has no
+        paybacks and no balance.
+        """
+        build = partial(build_personal_report, engine, settings, texts, runtime.context.person)
+        return _export_report(build, runtime.context.today, since, until)
 
     return [
         add_shared_expense,
@@ -202,7 +228,8 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         add_personal_expense,
         get_balance,
         query_expenses,
-        export_report,
+        export_shared_report,
+        export_personal_report,
     ]
 
 
