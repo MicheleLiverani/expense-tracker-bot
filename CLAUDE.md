@@ -11,7 +11,7 @@ saved until a person taps the button on a card. `README.md` covers setup, runnin
 uv sync
 ./check.sh                                        # everything: ruff (fixes and formats in place), ty, pytest
 uv run pytest tests/test_agent.py                 # one file
-uv run pytest tests/test_agent.py::test_card_then_save
+uv run pytest tests/test_agent.py::test_cancel_is_silent
 docker compose --env-file .env.development up --build -d   # run the development bot
 ```
 
