@@ -1,0 +1,27 @@
+<style>
+$STYLE
+.split{display:flex;gap:2px;margin:3px 0 10px}
+.split div{height:28px;border-radius:4px;box-sizing:border-box;padding-left:8px;line-height:28px;font-size:.87em;font-weight:600;color:#fff;background:var(--blue)}
+.split .b{color:#1b1b1b;background:var(--pink)}
+.key{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;background:var(--blue)}
+th+th+th .key{background:var(--pink)}
+#total{margin-bottom:12px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:6px 0;text-align:right;font-weight:400;font-variant-numeric:tabular-nums;border:0;border-top:1px solid var(--line)}
+td:first-child{text-align:left}
+th{border:0}
+tr:last-child td{font-weight:600}
+</style>
+<div class="hint" id="title"></div>
+<div class="big" id="total"></div>
+<div id="bars"></div>
+<table id="rows"></table>
+<script>
+const D=$DATA,$=id=>document.getElementById(id);
+const part=(p,n,c)=>p>0?`<div class="${c}" style="width:${p}%">${p<14?'':n+'%'}</div>`:'';
+const split=p=>part(p,Math.round(p),'a')+part(100-p,100-Math.round(p),'b');
+$('title').innerHTML=D.title;
+$('total').innerHTML=D.total;
+$('bars').innerHTML=D.bars.map(b=>`<div class="hint">${b[0]}</div><div class="split">${split(b[1])}</div>`).join('');
+$('rows').innerHTML='<tr><th></th>'+D.names.map(n=>`<th><span class="key"></span>${n}</th>`).join('')+'</tr>'+D.rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('');
+</script>

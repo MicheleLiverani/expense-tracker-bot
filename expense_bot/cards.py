@@ -1,7 +1,6 @@
 """Text of the approval cards."""
 
 from datetime import date
-from decimal import Decimal
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
@@ -44,7 +43,7 @@ def render_card(
     """
     args = card.args
     amount = to_money(args["amount"])
-    price = f"{_format_money(settings, amount)} {settings.locale.currency}"
+    price = f"{settings.locale.format_money(amount)} {settings.locale.currency}"
     day = date.fromisoformat(args["occurred_on"]).strftime(settings.locale.date_format)
     people = settings.people.both
     with Session(engine) as session:
@@ -63,7 +62,7 @@ def render_card(
         payer = next(person for person in people if person.name == args["payer"])
         paid_by = texts.paid_by.format(name=_format_name(payer))
         shares = " / ".join(
-            f"{_format_name(person)} {_format_money(settings, share)}"
+            f"{_format_name(person)} {settings.locale.format_money(share)}"
             for person, share in zip(
                 people, split_amount(amount, subcategory.category.share_factor), strict=True
             )
@@ -73,8 +72,3 @@ def render_card(
 
 def _format_name(named: Named | PersonSettings) -> str:
     return f"{named.emoji} {named.name}".strip()
-
-
-def _format_money(settings: Settings, amount: Decimal) -> str:
-    marks = {",": settings.locale.thousands_separator, ".": settings.locale.decimal_separator}
-    return f"{amount:,.2f}".translate(str.maketrans(marks))

@@ -13,12 +13,13 @@ from pydantic import Field, ValidationError
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from expense_bot.config import Settings, Texts
+from expense_bot.config import Role, Settings, Texts
 from expense_bot.db import (
     MAX_AMOUNT,
     PERSONAL,
     PERSONAL_FACTOR,
     SHARED,
+    Category,
     Expense,
     Kind,
     Settlement,
@@ -29,10 +30,28 @@ from expense_bot.db import (
 )
 from expense_bot.queries import run_query
 from expense_bot.report import build_personal_report, build_shared_report
+from expense_bot.widgets import (
+    Widget,
+    build_balance,
+    build_category_totals,
+    build_expense_list,
+    build_monthly_trend,
+    describe_balance,
+)
 
 READ_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
     SHARED: frozenset({"get_balance", "query_expenses", "export_shared_report"}),
-    PERSONAL: frozenset({"get_balance", "query_expenses", "export_personal_report"}),
+    # Telegram accepts widgets only in private chats.
+    PERSONAL: frozenset(
+        {
+            "query_expenses",
+            "export_personal_report",
+            "show_balance",
+            "show_category_totals",
+            "show_expenses",
+            "show_monthly_trend",
+        }
+    ),
 }
 WRITE_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
     SHARED: frozenset({"add_shared_expense", "add_settlement"}),
@@ -48,6 +67,10 @@ Payer = Annotated[str, Field(description="Name of the person who paid")]
 Day = Annotated[date, Field(description="YYYY-MM-DD")]
 Since = Annotated[Day | None, Field(description="First day. Default: the 1st")]
 Until = Annotated[Day | None, Field(description="Last day. Default: today")]
+Scope = Annotated[
+    str,
+    Field(description="'shared', or the name of a person for their personal expenses"),
+]
 Description = Annotated[str, Field(max_length=200, description="Shop or short label")]
 
 
@@ -85,12 +108,17 @@ def is_allowed(tool_name: str, kind: Kind) -> bool:
     return tool_name in READ_TOOLS_BY_KIND[kind] | WRITE_TOOLS_BY_KIND[kind]
 
 
+def _choose_period(today: date, since: date | None, until: date | None) -> tuple[date, date]:
+    """Fill in the days the model left out: from the 1st of the last month asked, to today."""
+    last = until or today
+    return since or last.replace(day=1), last
+
+
 def _export_report(
     build: Callable[[date, date], Path | None], today: date, since: date | None, until: date | None
 ) -> tuple[str, str | None]:
     """Build a report, and return what to tell the model and the file to send, if any."""
-    last = until or today
-    first = since or last.replace(day=1)
+    first, last = _choose_period(today, since, until)
     path = build(first, last)
     if path is None:
         return f"Nothing to report from {first} to {last}. No file was sent.", None
@@ -109,13 +137,21 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
     settings : Settings
         Gives people, currency and limits.
     texts : Texts
-        Used by the Excel reports.
+        Used by the Excel reports and the widgets.
 
     Returns
     -------
     list[BaseTool]
         Write tools first, then read tools.
     """
+
+    def get_owner(scope: str) -> Role | None:
+        if scope == SHARED:
+            return None
+        if scope not in settings.people.names:
+            valid = ", ".join([SHARED, *settings.people.names])
+            raise InvalidCallError(f"Unknown scope. Use one of: {valid}")
+        return settings.people.get_role(scope)
 
     def save_expense(
         person: str,
@@ -183,13 +219,9 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
     @tool
     def get_balance() -> str:
         """Tell who owes whom. Only shared expenses count."""
-        reference, other = settings.people.names
         with Session(engine) as session:
             balance = compute_balance(session)
-        if not balance:
-            return "Nobody owes anything"
-        debtor, creditor = (other, reference) if balance > 0 else (reference, other)
-        return f"{debtor} owes {creditor} {abs(balance):.2f} {settings.locale.currency}"
+        return describe_balance(settings, balance)
 
     @tool
     def query_expenses(
@@ -222,6 +254,58 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         build = partial(build_personal_report, engine, settings, texts, runtime.context.person)
         return _export_report(build, runtime.context.today, since, until)
 
+    @tool(response_format="content_and_artifact")
+    def show_category_totals(
+        scope: Scope,
+        runtime: ToolRuntime[ChatContext],
+        since: Since = None,
+        until: Until = None,
+    ) -> tuple[str, Widget | None]:
+        """Show a widget with the spending of a period by category and subcategory."""
+        first, last = _choose_period(runtime.context.today, since, until)
+        return build_category_totals(engine, settings, texts, get_owner(scope), first, last)
+
+    @tool(response_format="content_and_artifact")
+    def show_monthly_trend(
+        scope: Scope,
+        runtime: ToolRuntime[ChatContext],
+        months: Annotated[
+            int, Field(description="How many months, from 2 to 12, this one included")
+        ] = 6,
+    ) -> tuple[str, Widget | None]:
+        """Show a widget with the spending of each of the last months, and their average."""
+        if not 2 <= months <= 12:
+            raise InvalidCallError("months must be from 2 to 12")
+        today = runtime.context.today
+        return build_monthly_trend(engine, settings, texts, get_owner(scope), today, months)
+
+    @tool(response_format="content_and_artifact")
+    def show_expenses(
+        scope: Scope,
+        runtime: ToolRuntime[ChatContext],
+        since: Since = None,
+        until: Until = None,
+        category: Annotated[
+            str | None, Field(description="Exact name of one category or subcategory")
+        ] = None,
+    ) -> tuple[str, Widget | None]:
+        """Show a widget with the list of the expenses of a period, and their total."""
+        first, last = _choose_period(runtime.context.today, since, until)
+        if category is not None:
+            with Session(engine) as session:
+                valid = [
+                    *session.scalars(select(Category.name)),
+                    *session.scalars(select(Subcategory.name)),
+                ]
+            if category not in valid:
+                raise InvalidCallError(f"Unknown category. Use one of: {'; '.join(valid)}")
+        return build_expense_list(engine, settings, texts, get_owner(scope), first, last, category)
+
+    @tool(response_format="content_and_artifact")
+    def show_balance() -> tuple[str, Widget | None]:
+        """Show a widget with who owes whom, and what each person paid, owed and gave back."""
+        return build_balance(engine, settings, texts)
+
     return [
         add_shared_expense,
         add_settlement,
@@ -230,6 +314,10 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         query_expenses,
         export_shared_report,
         export_personal_report,
+        show_category_totals,
+        show_monthly_trend,
+        show_expenses,
+        show_balance,
     ]
 
 

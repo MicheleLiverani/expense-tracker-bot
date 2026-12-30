@@ -1,7 +1,6 @@
 """Excel reports: one of the shared expenses and paybacks, one of what a person bears."""
 
-from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -14,10 +13,9 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.properties import PageSetupProperties
 from openpyxl.worksheet.worksheet import Worksheet
 from sqlalchemy import Engine, select
-from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER, REFERENCE, Role, Settings, Texts
-from expense_bot.db import Expense, Settlement, compute_balance
+from expense_bot.db import Expense, Settlement, compute_balance, open_snapshot
 
 BLUE = PatternFill("solid", fgColor="ADD8E6")
 PINK = PatternFill("solid", fgColor="FFC0CB")
@@ -93,7 +91,7 @@ def build_shared_report(
     Path or None
         The file, in its own temporary folder, or None when there is nothing to report.
     """
-    with _open_snapshot(engine) as session:
+    with open_snapshot(engine) as session:
         expenses = session.scalars(
             select(Expense)
             .where(Expense.occurred_on.between(since, until))
@@ -160,7 +158,7 @@ def build_personal_report(
     """
     role = settings.people.get_role(person)
     share = Expense.share_reference if role == REFERENCE else Expense.share_other
-    with _open_snapshot(engine) as session:
+    with open_snapshot(engine) as session:
         found = session.execute(
             select(Expense, share)
             .where(Expense.occurred_on.between(since, until))
@@ -194,14 +192,6 @@ def build_personal_report(
         summary=[[None, label, *[None] * 3, due, *[None] * 3] for label, due in totals],
         notes=[note.format(person=person) for note in texts.personal_report_notes],
     )
-
-
-@contextmanager
-def _open_snapshot(engine: Engine) -> Generator[Session]:
-    """Read in one transaction, so an edit on the admin page cannot fall between two reads."""
-    with Session(engine) as session:
-        session.connection().exec_driver_sql("BEGIN")
-        yield session
 
 
 def _write_file(

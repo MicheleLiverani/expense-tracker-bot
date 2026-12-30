@@ -7,6 +7,9 @@ expense. Nothing is saved until one of you taps **Salva**.
 - **Private chat:** your personal expenses. They never count in the balance or in the Excel file of
   the group. The Excel file you get here has everything you bear in a period: your personal
   expenses and your share of the shared ones, whoever paid.
+- Private chats answer some questions with a widget, a small panel you can tap: spending by category,
+  spending month by month, a list of expenses, and who owes whom. Telegram does not allow widgets
+  in groups yet, so there the bot answers with a sentence. An old Telegram app shows only the text.
 - Both of you can ask about everything, including each other's personal expenses.
 - To correct a proposal, write the correction. A saved expense can only be
   changed on the admin page.
@@ -85,7 +88,7 @@ who paid.
 | Limits, language, currency, model | env file, see `.env.example` |
 | Names, Telegram ids, emojis | env file. Past expenses follow, so never swap the two people |
 | Instructions and examples for the model | `config/prompt.md`, `config/chat_*.md` |
-| Card and button texts | `config/texts.yaml` |
+| Texts of cards, buttons, reports and widgets | `config/texts.yaml` |
 | Starter categories | `config/seed.yaml`, before the first start. Later, the admin page |
 
 After changing a file in `config/`, restart with `docker compose restart bot`.

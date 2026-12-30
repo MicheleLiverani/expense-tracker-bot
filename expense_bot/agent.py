@@ -3,7 +3,7 @@
 import logging
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
@@ -17,6 +17,7 @@ from expense_bot.config import Settings, Texts
 from expense_bot.db import SHARED
 from expense_bot.middleware import CANCELLED, build_middleware, is_cancelled
 from expense_bot.tools import ChatContext, build_tools
+from expense_bot.widgets import Widget
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class Turn:
     reply: str | None
     cards: list[Card]
     reports: list[Path]
+    widgets: list[Widget]
 
 
 def build_model(settings: Settings) -> BaseChatModel:
@@ -76,7 +78,7 @@ class Conversation:
     settings : Settings
         All settings.
     texts : Texts
-        Used by the Excel reports and when the model fails.
+        Used by the Excel reports, the widgets and when the model fails.
     model : BaseChatModel
         The language model.
     saver : BaseCheckpointSaver
@@ -108,16 +110,7 @@ class Conversation:
 
     async def get_open_cards(self, ctx: ChatContext) -> list[Card]:
         """Return the cards of this chat that nobody has decided yet."""
-        state = await self._get_state(ctx.chat_id)
-        return [
-            Card(
-                id=item.id,
-                call_id=item.value["tool_call_id"],
-                tool=item.value["name"],
-                args=item.value["args"],
-            )
-            for item in state.interrupts
-        ]
+        return _list_cards(await self._get_state(ctx.chat_id))
 
     async def cancel_open_cards(self, ctx: ChatContext) -> list[Card]:
         """Cancel every open card of this chat, and return them."""
@@ -145,7 +138,7 @@ class Conversation:
         messages = await self._run(ctx, {"messages": [HumanMessage(content)]}, "exit")
         turn = _build_turn(messages, await self.get_open_cards(ctx))
         # The model can answer nothing, or make a call too broken to run. Do not stay silent.
-        if not (turn.reply or turn.cards or turn.reports):
+        if not (turn.reply or turn.cards or turn.reports or turn.widgets):
             return replace(turn, reply=self._error)
         return turn
 
@@ -168,7 +161,8 @@ class Conversation:
         tuple[Outcome, Turn] or None
             What happened and what to show next, or None when the card is not open here.
         """
-        open_before = {card.id: card for card in await self.get_open_cards(ctx)}
+        before = await self._get_state(ctx.chat_id)
+        open_before = {card.id: card for card in _list_cards(before)}
         card = open_before.get(card_id)
         if card is None:
             return None
@@ -181,9 +175,12 @@ class Conversation:
             if outcome is None:
                 raise
             logger.exception("The model failed after a decision")
-            return outcome, Turn(reply=self._error, cards=[], reports=[])
+            return outcome, Turn(reply=self._error, cards=[], reports=[], widgets=[])
         new = [c for c in await self.get_open_cards(ctx) if c.id not in open_before]
-        return _find_outcome(messages, card.call_id) or "failed", _build_turn(messages, new)
+        # What came before the decision was already shown with the card.
+        shown = frozenset(message.id for message in before.values["messages"])
+        turn = _build_turn(messages, new, shown)
+        return _find_outcome(messages, card.call_id) or "failed", turn
 
     async def compact_storage(self) -> None:
         """Drop old steps from storage, keeping recent messages and open cards."""
@@ -221,6 +218,19 @@ def _build_run_config(chat_id: int) -> dict[str, Any]:
     return {"configurable": {"thread_id": str(chat_id)}}
 
 
+def _list_cards(state: StateSnapshot) -> list[Card]:
+    """Return the writes that wait for a decision."""
+    return [
+        Card(
+            id=item.id,
+            call_id=item.value["tool_call_id"],
+            tool=item.value["name"],
+            args=item.value["args"],
+        )
+        for item in state.interrupts
+    ]
+
+
 def _find_outcome(messages: list[AnyMessage], tool_call_id: str) -> Outcome | None:
     """Read the result of a card, if it has one."""
     for message in messages:
@@ -231,14 +241,21 @@ def _find_outcome(messages: list[AnyMessage], tool_call_id: str) -> Outcome | No
     return None
 
 
-def _build_turn(messages: list[AnyMessage], cards: list[Card]) -> Turn:
-    """Collect what the messages after the last human one produced."""
+def _build_turn(
+    messages: list[AnyMessage], cards: list[Card], shown: frozenset[str | None] = frozenset()
+) -> Turn:
+    """Collect what the messages after the last human one produced, except the ones shown."""
     last = messages[-1]
     is_answer = isinstance(last, AIMessage) and not last.tool_calls
     start = max(i for i, message in enumerate(messages) if isinstance(message, HumanMessage))
-    files = [
-        Path(m.artifact) for m in messages[start:] if isinstance(m, ToolMessage) and m.artifact
+    artifacts = [
+        m.artifact
+        for m in messages[start:]
+        if isinstance(m, ToolMessage) and m.artifact and m.id not in shown
     ]
+    widgets = [cast("Widget", artifact) for artifact in artifacts if isinstance(artifact, dict)]
+    files = [Path(artifact) for artifact in artifacts if isinstance(artifact, str)]
     # Files are deleted once sent, so they are never sent twice.
     reports = [file for file in files if file.exists()]
-    return Turn(reply=(last.text or None) if is_answer else None, cards=cards, reports=reports)
+    reply = (last.text or None) if is_answer else None
+    return Turn(reply=reply, cards=cards, reports=reports, widgets=widgets)

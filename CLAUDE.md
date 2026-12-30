@@ -28,8 +28,9 @@ the image's default command.
 
 **Path of a message.** `telegram.py` checks the sender and chat, and builds a `ChatContext` (chat,
 kind, sender, day). `Conversation` in `agent.py` runs the agent and returns a `Turn` (reply, cards,
-report files). `cards.py` draws the cards. The model never sets the context: the chat decides whether
-an expense is shared (group) or personal (private chat), and personal expenses belong to the sender.
+report files, widgets). `cards.py` draws the cards. The model never sets the context: the chat decides
+whether an expense is shared (group) or personal (private chat), and personal expenses belong to the
+sender.
 
 **Cards are LangGraph interrupts.** An open card has no table of its own: it is a pending
 `HumanInTheLoopMiddleware` interrupt in the checkpointer (`conversations.db`, one thread per chat),
@@ -50,6 +51,14 @@ model can correct; any other exception is logged and hidden from it.
 **Excel reports.** `report.py` has one report per kind of chat: `build_shared_report` (balance and
 paybacks, group) and `build_personal_report` (what the sender bears, whoever paid, private chat). They
 only choose rows and totals, and `_write_file` writes both.
+
+**Widgets.** The `show_*` tools answer with a Telegram widget, only in private chats: Telegram refuses
+widgets in groups. `widgets/__init__.py` chooses and formats every number, and the HTML files next to
+it only draw them. The HTML travels as the tool's artifact, which the model never sees. `_send_widget`
+calls `sendWidget` by name, because the library has no method for it, and sends the caption alone if
+Telegram refuses. A widget can have at most 4096 bytes compressed and 600 pixels of height, and
+Telegram silently drops HTML, CSS and JavaScript outside
+[its profile](https://core.telegram.org/bots/widgets).
 
 **The model's SQL.** `query_expenses` runs model-written SQL through `queries.py` on a read-only
 connection with row and time limits. The system prompt gets the schema from the SQLAlchemy tables, so

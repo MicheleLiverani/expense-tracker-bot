@@ -56,3 +56,32 @@ report_personal_total: "Totale spese personali"
 report_shared_total: "Totale quote condivise"
 personal_report_notes:
   - "Incluse: le spese personali di {person} e la sua quota di quelle condivise, chiunque abbia pagato."
+# The widgets of the private chats.
+widget_shared: "Spese condivise"
+widget_personal: "Spese personali di {person}"
+widget_other_categories: "Altro"
+widget_back: "‹ Indietro"
+widget_average: "media {amount}"
+widget_change: "{change} su {month}"
+widget_in_progress: "mese in corso"
+widget_everyone: "Tutte"
+widget_newest: "Nell'elenco: le {shown} più recenti di {count}"
+widget_who_paid: "Chi ha pagato"
+widget_who_owed: "A chi toccava"
+widget_paid: "Ha pagato"
+widget_share: "La sua quota"
+widget_paybacks: "Rimborsi"
+widget_balance: "Saldo"
+widget_months:
+  - gennaio
+  - febbraio
+  - marzo
+  - aprile
+  - maggio
+  - giugno
+  - luglio
+  - agosto
+  - settembre
+  - ottobre
+  - novembre
+  - dicembre

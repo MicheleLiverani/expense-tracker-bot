@@ -1,0 +1,37 @@
+<style>
+$STYLE
+.tabs{display:flex;gap:6px;margin:10px 0 6px}
+.tabs button{flex:1;min-width:0;height:32px;padding:0 4px;font-size:.9em;background:var(--tg-theme-secondary-bg-color);color:var(--tg-theme-text-color)}
+.tabs .on{background:var(--tg-theme-button-color);color:var(--tg-theme-button-text-color)}
+.item{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
+.item>:first-child{min-width:3em}
+.item>:nth-child(2){flex:1}
+#pages{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:6px}
+#pages button{width:64px;height:32px;padding:0}
+</style>
+<div class="hint cut" id="title"></div>
+<div class="big" id="total"></div>
+<div class="tabs" id="tabs"></div>
+<div id="rows"></div>
+<div id="pages"><button data-n="-1">‹</button><span class="hint num" id="page"></span><button data-n="1">›</button></div>
+<div class="hint" id="note"></div>
+<script>
+const D=$DATA,$=id=>document.getElementById(id),SIZE=6;
+let who=0,page=0;
+function draw(){
+const rows=D.rows.filter(r=>!who||r[4]==who),last=Math.max(Math.ceil(rows.length/SIZE)-1,0);
+$('total').innerHTML=D.filters[who][1];
+$('tabs').innerHTML=D.filters.length>1?D.filters.map((f,n)=>`<button class="cut ${n==who?'on':''}" data-n="${n}">${f[0]}</button>`).join(''):'';
+$('rows').innerHTML=rows.slice(page*SIZE,page*SIZE+SIZE).map(r=>`<div class="item"><span class="hint num">${r[0]}</span><div class="cut">${r[1]}<div class="hint cut">${r[2]||'&nbsp;'}</div></div><span class="num">${r[3]}</span></div>`).join('');
+$('pages').style.display=last?'flex':'none';
+$('page').textContent=page+1+' / '+(last+1);
+const b=$('pages').querySelectorAll('button');
+b[0].disabled=!page;
+b[1].disabled=page==last;
+}
+$('title').innerHTML=D.title;
+$('note').innerHTML=D.note;
+$('tabs').addEventListener('click',e=>{const t=e.target.closest('[data-n]');if(t){who=+t.dataset.n;page=0;draw()}});
+$('pages').addEventListener('click',e=>{const t=e.target.closest('[data-n]');if(t&&!t.disabled){page+=+t.dataset.n;draw()}});
+draw();
+</script>

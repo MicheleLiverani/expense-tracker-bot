@@ -1,0 +1,6 @@
+:root{--blue:light-dark(#257de0,#338ced);--pink:light-dark(#ee7fac,#e24d8b);--mute:light-dark(#c9d3dc,#4a5560);--line:var(--tg-theme-section-separator-color)}
+.hint{color:var(--tg-theme-hint-color);font-size:.87em}
+.big{font-size:1.75em;font-weight:600;line-height:1.25}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.row>:first-child,.cut{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}

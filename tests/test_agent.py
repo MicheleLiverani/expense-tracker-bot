@@ -200,8 +200,18 @@ def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
 @pytest.mark.parametrize(
     ("ctx", "tools"),
     [
-        (GROUP, {"export_shared_report", "add_shared_expense", "add_settlement"}),
-        (ANNA, {"export_personal_report", "add_personal_expense"}),
+        (GROUP, {"get_balance", "export_shared_report", "add_shared_expense", "add_settlement"}),
+        (
+            ANNA,
+            {
+                "export_personal_report",
+                "add_personal_expense",
+                "show_balance",
+                "show_category_totals",
+                "show_expenses",
+                "show_monthly_trend",
+            },
+        ),
     ],
 )
 def test_model_is_offered_the_tools_of_the_chat(talk, ctx, tools):
@@ -211,7 +221,7 @@ def test_model_is_offered_the_tools_of_the_chat(talk, ctx, tools):
         await chat.answer_message(ctx, "ciao")
 
     talk(model, scenario)
-    assert model.offered == [{"get_balance", "query_expenses"} | tools]
+    assert model.offered == [{"query_expenses"} | tools]
 
 
 @pytest.mark.parametrize(
@@ -456,6 +466,69 @@ def test_report_is_returned_once(talk, add):
         assert (await chat.answer_message(GROUP, "grazie")).reports == []
 
     talk(model, scenario)
+
+
+def test_widget_without_a_reply_is_not_an_error(talk, add):
+    add()
+
+    async def scenario(chat):
+        turn = await chat.answer_message(ANNA, "chi deve a chi?")
+        assert turn.reply is None
+        assert [widget["caption"] for widget in turn.widgets] == ["Bruno deve a Anna: 7,20 EUR"]
+
+    talk(ScriptedModel(calls(("show_balance", {})), ""), scenario)
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_widget_next_to_a_card_is_returned_once(talk, add, approve):
+    add()
+    both = calls(("show_balance", {}), ("add_personal_expense", PERSONAL_ARGS))
+
+    async def scenario(chat):
+        turn = await chat.answer_message(ANNA, "Hobby 20, e chi deve a chi?")
+        assert (len(turn.widgets), len(turn.cards)) == (1, 1)
+        _, after = await chat.decide_card(ANNA, turn.cards[0].id, approve=approve)
+        assert after.widgets == []
+
+    talk(ScriptedModel(both, "Bruno deve 7,20 euro."), scenario)
+
+
+def test_widget_asked_after_a_decision_is_returned(talk, add):
+    add()
+    model = ScriptedModel(
+        calls(query(), ("add_personal_expense", PERSONAL_ARGS)),
+        calls(("show_balance", {})),
+        "Ecco.",
+    )
+
+    async def scenario(chat):
+        (card,) = (await chat.answer_message(ANNA, "Hobby 20, poi il saldo")).cards
+        _, after = await chat.decide_card(ANNA, card.id, approve=True)
+        assert (after.reply, len(after.widgets)) == ("Ecco.", 1)
+
+    talk(model, scenario)
+
+
+def test_widget_is_refused_in_the_group(talk, add):
+    add()
+    model = ScriptedModel(calls(("show_balance", {})), "Bruno deve 7,20 euro.")
+
+    async def scenario(chat):
+        assert (await chat.answer_message(GROUP, "chi deve a chi?")).widgets == []
+
+    talk(model, scenario)
+    assert "does not exist in this chat" in model.seen[-1][-1].content
+
+
+def test_model_never_reads_the_html(talk, add):
+    add()
+    model = ScriptedModel(calls(("show_balance", {})), "Ecco.")
+
+    async def scenario(chat):
+        await chat.answer_message(ANNA, "chi deve a chi?")
+
+    talk(model, scenario)
+    assert model.seen[-1][-1].content == "Bruno owes Anna 7.20 EUR"
 
 
 def test_compact(talk, settings):

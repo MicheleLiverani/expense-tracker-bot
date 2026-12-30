@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
-from telegram.error import TimedOut
+from telegram.error import BadRequest, TimedOut
 
 from expense_bot.config import Settings
 from expense_bot.db import Expense
@@ -23,6 +23,8 @@ class FakeChat:
         self.id = chat_id
         self.sent = []
         self.files = []
+        self.widgets = []
+        self.refuse_widgets = False
 
     async def send_message(self, text, **options):
         message = SimpleNamespace(text=text, date=NOW, buttons=options.pop("reply_markup", None))
@@ -38,6 +40,16 @@ class FakeChat:
         message.edit_reply_markup = edit_reply_markup
         self.sent.append(message)
         return message
+
+    def get_bot(self):
+        return SimpleNamespace(do_api_request=self._do_api_request)
+
+    async def _do_api_request(self, endpoint, api_kwargs):
+        assert (endpoint, api_kwargs["chat_id"]) == ("sendWidget", self.id)
+        if self.refuse_widgets:
+            raise BadRequest("INPUT_MEDIA_WIDGET_TOO_LARGE")
+        assert api_kwargs["html"].startswith("<style>")
+        self.widgets.append(api_kwargs["caption"])
 
     async def send_document(self, document, filename):
         self.files.append((filename, document.read(2)))
@@ -360,6 +372,53 @@ def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
         "mie_spese_2026-12-01_2026-12-31.xlsx",
     ]
     assert not any(folder.exists() for folder in folders)
+
+
+BALANCE = ("show_balance", {})
+DECEMBER = ("show_expenses", {"scope": "shared"})
+
+
+@pytest.mark.parametrize(
+    ("asked", "reply", "widgets", "messages"),
+    [
+        ([BALANCE], "Bruno deve 7,20.", ["Bruno deve 7,20."], []),
+        ([BALANCE], "", ["Bruno deve a Anna: 7,20 EUR"], []),
+        ([BALANCE], "x" * 1025, ["Bruno deve a Anna: 7,20 EUR"], ["x" * 1025]),
+        (
+            [BALANCE, DECEMBER],
+            "Ecco.",
+            ["Ecco.", "Spese condivise · 01/12/2026 - 26/12/2026: 20,00 EUR"],
+            [],
+        ),
+    ],
+)
+@pytest.mark.parametrize("refused", [False, True])
+def test_widgets_and_answer(play, add, asked, reply, widgets, messages, refused):
+    """A refused widget leaves its caption, so the answer is never lost."""
+    add()
+    chat = FakeChat(ANNA)
+    chat.refuse_widgets = refused
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "come siamo messi?"), None)
+
+    play(ScriptedModel(calls(*asked), reply), scenario)
+    expected = ([], widgets + messages) if refused else (widgets, messages)
+    assert (chat.widgets, chat.texts) == expected
+
+
+def test_card_is_sent_after_a_refused_widget(play, add):
+    add()
+    chat = FakeChat(ANNA)
+    chat.refuse_widgets = True
+    hobby = {"amount": 5, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "Hobby 5, e il saldo?"), None)
+
+    play(ScriptedModel(calls(BALANCE, ("add_personal_expense", hobby))), scenario)
+    assert chat.texts[0] == "Bruno deve a Anna: 7,20 EUR"
+    assert chat.sent[1].buttons
 
 
 def test_dates_follow_when_the_message_was_sent(play, add):

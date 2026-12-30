@@ -6,6 +6,7 @@ This is the only module that holds default values.
 import os
 from collections.abc import Mapping
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal, NoReturn, Self
 from zoneinfo import ZoneInfo
@@ -134,6 +135,11 @@ class LocaleSettings(_Group):
         """Return the day of a moment in the configured timezone."""
         return moment.astimezone(self.timezone).date()
 
+    def format_money(self, amount: Decimal) -> str:
+        """Write an amount with two decimals, without the currency."""
+        marks = {",": self.thousands_separator, ".": self.decimal_separator}
+        return f"{amount:,.2f}".translate(str.maketrans(marks))
+
 
 class LimitSettings(_Group):
     """Limits on incoming messages and on queries."""
@@ -226,6 +232,22 @@ class Texts(BaseModel):
     report_personal_total: str
     report_shared_total: str
     personal_report_notes: list[str]
+    widget_shared: str
+    widget_personal: str
+    widget_other_categories: str
+    widget_back: str
+    widget_average: str
+    widget_change: str
+    widget_in_progress: str
+    widget_everyone: str
+    widget_newest: str
+    widget_who_paid: str
+    widget_who_owed: str
+    widget_paid: str
+    widget_share: str
+    widget_paybacks: str
+    widget_balance: str
+    widget_months: list[str] = Field(min_length=12, max_length=12)
 
 
 def load_texts(config_dir: Path) -> Texts:

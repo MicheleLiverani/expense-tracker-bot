@@ -1,0 +1,36 @@
+<style>
+$STYLE
+#chart{position:relative;height:150px;margin:14px 0 0 40px}
+.grid,.mean{position:absolute;left:0;right:0;border-top:1px solid var(--line)}
+.grid span{position:absolute;left:-40px;top:-.7em;font-size:.75em}
+.mean{border-top:1.5px dashed var(--tg-theme-hint-color);pointer-events:none}
+.mean span{position:absolute;right:0;bottom:2px;font-size:.75em}
+.cols{position:absolute;left:0;right:0;top:0;bottom:0;display:flex}
+.cols div{flex:1;display:flex;align-items:flex-end;justify-content:center;cursor:pointer}
+.cols i{width:70%;max-width:24px;background:var(--mute);border-radius:4px 4px 0 0}
+.cols .on i{background:var(--blue)}
+#axis{display:flex;margin:4px 0 10px 40px;text-align:center}
+#axis span{flex:1;font-size:.75em}
+#axis .on{color:var(--tg-theme-text-color);font-weight:600}
+#rows .row{padding:5px 0;border-top:1px solid var(--line)}
+</style>
+<div class="hint cut" id="title"></div>
+<div class="big" id="total"></div>
+<div class="hint" id="change"></div>
+<div id="chart"></div>
+<div class="hint" id="axis"></div>
+<div id="rows"></div>
+<script>
+const D=$DATA,$=id=>document.getElementById(id);
+function draw(i){
+const m=D.months[i],on=n=>n==i?'on':'';
+$('title').innerHTML=D.title+' · '+m[0];
+$('total').innerHTML=m[2];
+$('change').innerHTML=m[4]||'&nbsp;';
+$('chart').innerHTML=D.grid.map(g=>`<div class="grid" style="bottom:${g[1]}%"><span class="hint">${g[0]}</span></div>`).join('')+'<div class="cols">'+D.months.map((c,n)=>`<div class="${on(n)}" data-i="${n}"><i style="height:${c[3]}%"></i></div>`).join('')+'</div>'+(D.average?`<div class="mean" style="bottom:${D.average[1]}%"><span class="hint">${D.average[0]}</span></div>`:'');
+$('axis').innerHTML=D.months.map((c,n)=>`<span class="${on(n)}">${c[1]}</span>`).join('');
+$('rows').innerHTML=m[5].map(r=>`<div class="row"><span>${r[0]}</span><span class="num">${r[1]}</span></div>`).join('');
+}
+$('chart').addEventListener('click',e=>{const t=e.target.closest('[data-i]');if(t)draw(+t.dataset.i)});
+draw(D.start);
+</script>

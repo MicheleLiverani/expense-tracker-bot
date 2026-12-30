@@ -176,7 +176,7 @@ class Bot:
         return chat, ctx
 
     async def _send_turn(self, chat: Chat, ctx: ChatContext, turn: Turn) -> None:
-        """Send the files, the answer and the new cards."""
+        """Send the files, the widgets, the answer and the new cards."""
         try:
             for report in turn.reports:
                 with report.open("rb") as file:
@@ -184,7 +184,14 @@ class Bot:
         finally:
             for report in turn.reports:
                 shutil.rmtree(report.parent)
-        for part in batched(turn.reply or "", MessageLimit.MAX_TEXT_LENGTH):
+        reply = turn.reply or ""
+        for widget in turn.widgets:
+            caption = widget["caption"]
+            # The answer goes under the first widget, if it fits there.
+            if 0 < len(reply) <= MessageLimit.CAPTION_LENGTH:
+                caption, reply = reply, ""
+            await self._send_widget(chat, widget["html"], caption)
+        for part in batched(reply, MessageLimit.MAX_TEXT_LENGTH):
             await chat.send_message("".join(part))
         for card in turn.cards:
             text = render_card(self._engine, self._settings, self._texts, ctx, card)
@@ -195,6 +202,16 @@ class Bot:
             self._card_messages[card.id] = await chat.send_message(
                 text, reply_markup=InlineKeyboardMarkup([buttons])
             )
+
+    async def _send_widget(self, chat: Chat, html: str, caption: str) -> None:
+        """Send a widget, or only its caption if Telegram refuses it."""
+        arguments = {"chat_id": chat.id, "html": html, "caption": caption}
+        try:
+            # The library has no method for widgets yet.
+            await chat.get_bot().do_api_request("sendWidget", api_kwargs=arguments)
+        except TelegramError:
+            logger.exception("The widget was not sent")
+            await chat.send_message(caption)
 
 
 def main() -> None:

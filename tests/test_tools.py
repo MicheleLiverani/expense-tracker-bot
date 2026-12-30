@@ -78,9 +78,12 @@ def test_toolsets(tools):
             "add_settlement",
         },
         "personal": {
-            "get_balance",
             "query_expenses",
             "export_personal_report",
+            "show_balance",
+            "show_category_totals",
+            "show_expenses",
+            "show_monthly_trend",
             "add_personal_expense",
         },
     }
@@ -155,6 +158,42 @@ def test_personal_report_is_the_one_of_the_sender(run, add, ctx, share):
     sheet = openpyxl.load_workbook(run(ctx, "export_personal_report").artifact)["EUR"]
     assert sheet["F1"].value == f"Quota {ctx.person}"
     assert sheet["F2"].value == share
+
+
+@pytest.mark.parametrize("name", ["show_category_totals", "show_expenses", "show_monthly_trend"])
+def test_widget_scope(run, add, name):
+    add()
+    add(person=OTHER, share_factor=Decimal(0), description="Regalo")
+    captions = [run(ANNA, name, scope=scope).artifact["caption"] for scope in ("shared", "Bruno")]
+    assert captions[0].startswith("Spese condivise")
+    assert captions[1].startswith("Spese personali di Bruno")
+    assert run(ANNA, name, scope="Anna").artifact is None
+    with pytest.raises(InvalidCallError, match="shared, Anna, Bruno"):
+        run(ANNA, name, scope="Carla")
+
+
+def test_widget_period_starts_on_the_first(run, add):
+    add(occurred_on=date(2026, 11, 30))
+    assert run(ANNA, "show_expenses", scope="shared").artifact is None
+    november = {"since": "2026-11-01", "until": "2026-11-30"}
+    result = run(ANNA, "show_expenses", scope="shared", **november)
+    assert result.artifact["caption"] == "Spese condivise · novembre 2026: 20,00 EUR"
+
+
+def test_widget_of_one_category(run, add):
+    add()
+    add(subcategory="Hobby", description="Colori")
+    for category in ("Supermercato", "Spesa e Alimentari"):
+        html = run(ANNA, "show_expenses", scope="shared", category=category).artifact["html"]
+        assert "Eurospin" in html and "Colori" not in html
+    with pytest.raises(InvalidCallError, match="Spesa e Alimentari.*Supermercato"):
+        run(ANNA, "show_expenses", scope="shared", category="Pizza")
+
+
+@pytest.mark.parametrize("months", [1, 13])
+def test_trend_explains_how_many_months(run, months):
+    with pytest.raises(InvalidCallError, match="from 2 to 12"):
+        run(ANNA, "show_monthly_trend", scope="shared", months=months)
 
 
 def test_check_cleans_arguments(check):

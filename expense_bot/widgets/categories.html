@@ -1,0 +1,27 @@
+<style>
+$STYLE
+.item{padding:7px 0;border-top:1px solid var(--line)}
+.bar{height:8px;margin-top:5px;background:var(--blue);border-radius:0 4px 4px 0}
+#rows{margin-top:10px}
+#rows.open .item{cursor:pointer}
+#back{margin-top:4px;height:32px;padding:0 14px;font-size:.9em}
+</style>
+<div class="hint cut" id="title"></div>
+<div class="big" id="total"></div>
+<button id="back"></button>
+<div id="rows"></div>
+<script>
+const D=$DATA,$=id=>document.getElementById(id);
+function draw(i){
+const all=i==null,rows=all?D.rows:D.rows[i][3];
+$('title').innerHTML=all?D.title:D.rows[i][0];
+$('total').innerHTML=(all?D.total:D.rows[i][1])+' '+D.currency;
+$('back').style.display=all?'none':'';
+$('rows').className=all?'open':'';
+$('rows').innerHTML=rows.map((r,n)=>`<div class="item" data-i="${n}"><div class="row"><span>${r[0]}</span><span class="num">${r[1]}</span></div><div class="bar" style="width:max(${r[2]}%,4px)"></div></div>`).join('');
+}
+$('back').innerHTML=D.back;
+$('back').addEventListener('click',()=>draw());
+$('rows').addEventListener('click',e=>{const t=e.target.closest('.open [data-i]');if(t)draw(+t.dataset.i)});
+draw();
+</script>

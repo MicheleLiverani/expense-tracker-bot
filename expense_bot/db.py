@@ -1,5 +1,7 @@
 """Tables, share calculation, balance and first-start seeding."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
@@ -272,6 +274,14 @@ def make_engine(settings: Settings) -> Engine:
         connection.execute("PRAGMA foreign_keys=ON")
 
     return engine
+
+
+@contextmanager
+def open_snapshot(engine: Engine) -> Generator[Session]:
+    """Read in one transaction, so an edit on the admin page cannot fall between two reads."""
+    with Session(engine) as session:
+        session.connection().exec_driver_sql("BEGIN")
+        yield session
 
 
 def init_db(engine: Engine, settings: Settings) -> None:
