@@ -1,6 +1,6 @@
 import pytest
 
-from expense_bot.cards import render_card
+from expense_bot.chat.cards import render_card
 from expense_bot.config import Settings
 from tests.fakes import ANNA, GROUP
 

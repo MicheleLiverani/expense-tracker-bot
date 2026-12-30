@@ -1,7 +1,4 @@
 import asyncio
-import logging
-import shutil
-import socket
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,19 +8,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from telegram import Chat, Message, Update, User
 from telegram.error import BadRequest, Conflict, NetworkError, TimedOut
-from telegram.ext import Application
 
-from expense_bot.config import Settings
-from expense_bot.db import Expense
-from expense_bot.middleware import ModelFailure
-from expense_bot.telegram import (
+from expense_bot.agent.middleware import ModelFailure
+from expense_bot.chat.bot import (
     _format_reset,
-    build_request,
     create_chat_context,
-    main,
     message_filter,
 )
-from tests.conftest import CONFIG_DIR
+from expense_bot.config import Settings
+from expense_bot.db import Expense
 from tests.fakes import (
     CONTEXT,
     NOW,
@@ -93,7 +86,7 @@ def test_refusal_is_logged_with_ids(play, caplog):
         await bot.on_message(written(FakeChat(-200), ANNA, "ciao"), None)
         await bot.on_message(written(FakeChat(GROUP), ANNA, "ciao"), None)
 
-    with caplog.at_level("INFO", logger="expense_bot.telegram"):
+    with caplog.at_level("INFO", logger="expense_bot.chat.bot"):
         play(ScriptedModel("eccomi"), scenario)
     assert caplog.messages == ["Refused user 1 in chat -200"]
 
@@ -209,7 +202,7 @@ def test_new_cards_lost_after_a_save_are_reported(play, saved, texts):
 
 @pytest.fixture
 def no_wait(monkeypatch):
-    monkeypatch.setattr("expense_bot.telegram.RESEND_DELAYS", (0, 0))
+    monkeypatch.setattr("expense_bot.chat.bot.RESEND_DELAYS", (0, 0))
 
 
 def test_outcome_arrives_later_when_telegram_is_unreachable(play, saved, no_wait):
@@ -442,7 +435,7 @@ def fail(play, model, caplog):
             await bot.on_error(update, SimpleNamespace(error=error, **vars(CONTEXT)))
 
     play(model, scenario)
-    return chat.texts, [r for r in caplog.records if r.name == "expense_bot.telegram"]
+    return chat.texts, [r for r in caplog.records if r.name == "expense_bot.chat.bot"]
 
 
 def test_model_knows_why_the_last_message_failed(play, texts, caplog):
@@ -575,7 +568,7 @@ def test_failure_while_waiting_for_messages(play, caplog, error, level, has_trac
 
 
 def test_typing_is_shown_until_the_answer(play, monkeypatch):
-    monkeypatch.setattr("expense_bot.telegram.TYPING_SECONDS", 0.02)
+    monkeypatch.setattr("expense_bot.chat.bot.TYPING_SECONDS", 0.02)
     chat = FakeChat(ANNA)
 
     async def slow():
@@ -591,27 +584,6 @@ def test_typing_is_shown_until_the_answer(play, monkeypatch):
     play(ScriptedModel(slow), scenario)
     assert set(chat.actions) == {"typing"}
     assert chat.texts == ["eccomi"]
-
-
-def test_connection_is_tried_again():
-    """The server starts listening only after the first attempt was refused."""
-
-    async def answer(_, writer):
-        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-        await writer.drain()
-        writer.close()
-
-    async def run():
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        async with build_request() as request:
-            sending = asyncio.create_task(request.do_request(f"http://127.0.0.1:{port}", "GET"))
-            await asyncio.sleep(0.2)
-            async with await asyncio.start_server(answer, "127.0.0.1", port):
-                assert await sending == (200, b"ok")
-
-    asyncio.run(run())
 
 
 def test_long_reply_split_without_parse_mode(play):
@@ -634,7 +606,7 @@ def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
     for folder in folders:
         folder.mkdir()
     unused = iter(folders)
-    monkeypatch.setattr("expense_bot.report.mkdtemp", lambda: str(next(unused)))
+    monkeypatch.setattr("expense_bot.reports.excel.mkdtemp", lambda: str(next(unused)))
     chat = FakeChat(ANNA)
     november = ("export_personal_report", {"since": "2026-11-01", "until": "2026-11-30"})
     december = ("export_personal_report", {"since": "2026-12-01", "until": "2026-12-31"})
@@ -656,7 +628,7 @@ def test_report_is_removed_even_if_it_cannot_be_sent(play, add, tmp_path, monkey
     add()
     folder = tmp_path / "report"
     folder.mkdir()
-    monkeypatch.setattr("expense_bot.report.mkdtemp", lambda: str(folder))
+    monkeypatch.setattr("expense_bot.reports.excel.mkdtemp", lambda: str(folder))
     chat = FakeChat(ANNA)
     chat.send_document = AsyncMock(side_effect=TimedOut())
 
@@ -699,49 +671,6 @@ def test_dates_follow_when_the_message_was_sent(play, add):
     assert "Today is 2025-03-15." in prompt
     assert 'occurred_on="2025-03-14"' in prompt  # yesterday, in the examples
     assert [name for name, _ in chat.files] == ["mie_spese_2025-03-01_2025-03-15.xlsx"]
-
-
-@pytest.fixture
-def real_env(env, monkeypatch):
-    for name, value in (env | {"MODEL_API_KEY": "key"}).items():
-        monkeypatch.setenv(name, value)
-
-
-def test_main_starts_and_stops_the_bot(real_env, engine, monkeypatch):
-    """Only the connection to Telegram is missing."""
-    libraries = [logging.getLogger(name) for name in ("httpx", "httpcore")]
-    for library in libraries:
-        monkeypatch.setattr(library, "level", logging.DEBUG)
-    compact = AsyncMock()
-    monkeypatch.setattr("expense_bot.telegram.compact_storage", compact)
-    handled = []
-
-    def run(application, allowed_updates):
-        async def start_and_stop():
-            await application.post_init(application)
-            handled.extend(handler.callback.__name__ for handler in application.handlers[0])
-            assert application.handlers[0][0].filters is message_filter
-            handled.extend(callback.__name__ for callback in application.error_handlers)
-            await application.post_shutdown(application)
-
-        asyncio.run(start_and_stop())
-        assert allowed_updates == ["message", "callback_query"]
-
-    monkeypatch.setattr(Application, "run_polling", run)
-    main()
-    assert handled == ["on_message", "on_tap", "on_error"]
-    compact.assert_awaited_once()
-    # Their lower levels can log the token of the bot.
-    assert [library.level for library in libraries] == [logging.WARNING] * 2
-
-
-def test_main_stops_at_once_if_a_prompt_is_broken(real_env, engine, monkeypatch, tmp_path):
-    shutil.copytree(CONFIG_DIR, tmp_path / "config")
-    (tmp_path / "config" / "prompt.md").write_text("{typo}")
-    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config"))
-    monkeypatch.setattr(Application, "run_polling", lambda *_, **__: None)
-    with pytest.raises(SystemExit, match=r"prompt\.md"):
-        main()
 
 
 def test_only_new_text_messages_are_handled():

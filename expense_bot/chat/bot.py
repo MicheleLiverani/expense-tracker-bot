@@ -4,16 +4,14 @@ import asyncio
 import logging
 import shutil
 from collections.abc import AsyncGenerator, Sequence
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import batched
 from pathlib import Path
 from typing import Any
 
-import httpx
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command, GraphOutput, Interrupt
 from sqlalchemy import Engine
 from telegram import (
@@ -27,29 +25,22 @@ from telegram import (
 from telegram.constants import ChatAction, MessageLimit
 from telegram.error import BadRequest, Conflict, NetworkError, TelegramError
 from telegram.ext import (
-    Application,
-    CallbackQueryHandler,
     ContextTypes,
-    MessageHandler,
     filters,
 )
-from telegram.request import HTTPXRequest
 
-from expense_bot.agent import (
+from expense_bot.agent.agent import (
     Agent,
     Outcome,
-    build_agent,
-    build_model,
     build_thread,
-    compact_storage,
     find_outcome,
     run_agent,
 )
-from expense_bot.cards import render_card
-from expense_bot.config import Settings, Texts, load_texts
-from expense_bot.db import PERSONAL, SHARED, make_engine
-from expense_bot.middleware import CANCELLED, INTERRUPTED, ModelFailure, check_prompts
-from expense_bot.tools import ChatContext
+from expense_bot.agent.middleware import CANCELLED, INTERRUPTED, ModelFailure
+from expense_bot.agent.tools import ChatContext
+from expense_bot.chat.cards import render_card
+from expense_bot.config import Settings, Texts
+from expense_bot.db import PERSONAL, SHARED
 
 logger = logging.getLogger(__name__)
 
@@ -137,12 +128,13 @@ class Bot:
             await chat.send_message(self._texts.too_long.format(max=limit))
             return
         content = f"{ctx.person}: {message.text}" if ctx.kind == SHARED else message.text
-        messages: list[AnyMessage] = [HumanMessage(content)]
         async with _show_typing(chat):
             await self._cancel_open_cards(ctx)
+            messages: list[AnyMessage] = []
             # Without what the person read, the model would not know why the last request failed.
             if told := self._unanswered.pop(ctx.chat_id, None):
-                messages.insert(0, AIMessage(told))
+                messages.append(AIMessage(told))
+            messages.append(HumanMessage(content))
             output = await run_agent(self._agent, self._settings, ctx, {"messages": messages})
         await self._send_answer(chat, ctx, output)
 
@@ -420,66 +412,13 @@ def _add_mark(query: CallbackQuery, mark: str) -> str:
 
 async def _send_later(chat: Chat, text: str) -> None:
     """Send a text again after each delay, until it arrives."""
+    reason = ""
     for delay in RESEND_DELAYS:
         await asyncio.sleep(delay)
-        with suppress(TelegramError):
+        try:
             await chat.send_message(text)
+        except TelegramError as error:
+            reason = f"{type(error).__name__}: {error}"
+        else:
             return
-    logger.warning("Telegram not reachable: a message was not delivered")
-
-
-def build_request() -> HTTPXRequest:
-    """Build a client for Telegram that repeats connections that never opened.
-
-    Returns
-    -------
-    HTTPXRequest
-        A message cannot arrive twice, because only the connection is repeated.
-    """
-    return HTTPXRequest(httpx_kwargs={"transport": httpx.AsyncHTTPTransport(retries=3)})
-
-
-def main() -> None:
-    """Run the bot until it is stopped."""
-    settings = Settings.from_env()
-    logging.basicConfig(
-        level=settings.app.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
-    for name in ("httpx", "httpcore"):  # their lower levels can log the bot token
-        logging.getLogger(name).setLevel(logging.WARNING)
-    texts = load_texts(settings.app.config_dir)
-    model = build_model(settings)
-    engine = make_engine(settings)
-    check_prompts(engine, settings)
-    resources = AsyncExitStack()
-
-    async def start(application: Application) -> None:
-        saver = await resources.enter_async_context(
-            AsyncSqliteSaver.from_conn_string(str(settings.app.conversations_db))
-        )
-        agent = build_agent(engine, settings, texts, model, saver)
-        await compact_storage(agent, saver, settings)
-        bot = Bot(engine, settings, texts, agent)
-        application.add_handler(MessageHandler(message_filter, bot.on_message))
-        application.add_handler(CallbackQueryHandler(bot.on_tap))
-        application.add_error_handler(bot.on_error)
-        logger.info("Bot started")
-
-    async def stop(_: Application) -> None:
-        await resources.aclose()
-
-    token = settings.telegram.bot_token.get_secret_value()
-    application = (
-        Application.builder()
-        .token(token)
-        .request(build_request())
-        .get_updates_request(build_request())
-        .post_init(start)
-        .post_shutdown(stop)
-        .build()
-    )
-    application.run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY])
-
-
-if __name__ == "__main__":
-    main()
+    logger.warning("A message was not delivered: %s", reason)

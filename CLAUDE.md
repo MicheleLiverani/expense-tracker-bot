@@ -23,13 +23,21 @@ Without `--env-file .env.development`, every `docker compose` command acts on pr
 ## Architecture
 
 Compose runs three processes from one image: `expense_bot.db` (creates tables, seeds, exits), then
-the bot and `expense_bot.admin` (sqladmin page), which share `expenses.db` in WAL mode. The bot is
-the image's default command.
+`expense_bot.main` (the bot, the default command) and `expense_bot.admin` (sqladmin page), which share
+`expenses.db` in WAL mode.
 
-**Path of a message.** `telegram.py` checks the sender and chat, and builds a `ChatContext` (chat,
-kind, sender, day). `run_agent` in `agent.py` runs the LangChain agent and returns LangGraph's
+| In `expense_bot/` | What it holds |
+|---|---|
+| `main.py` | Builds the parts and starts the bot |
+| `agent/` | The model, its middleware, its tools and its SQL |
+| `chat/` | What people see and do in Telegram: updates, messages and cards |
+| `reports/` | What our code computes without the model: Excel files |
+| `config.py`, `db.py`, `formatting.py` | Settings, tables, and how names and amounts are written |
+
+**Path of a message.** `chat/bot.py` checks the sender and chat, and builds a `ChatContext` (chat,
+kind, sender, day). `run_agent` in `agent/agent.py` runs the LangChain agent and returns LangGraph's
 `GraphOutput`: the messages of the chat and its open interrupts. `Bot` sends the files, the reply and
-the cards, which `cards.py` draws. The model never sets the context: the chat decides whether
+the cards, which `chat/cards.py` draws. The model never sets the context: the chat decides whether
 an expense is shared (group) or personal (private chat), and personal expenses belong to the sender.
 
 **Cards are LangGraph interrupts.** An open card has no table of its own: it is a pending
@@ -43,25 +51,25 @@ nobody sees a card with invalid values, and the card shows exactly the arguments
 `stop_after_decision` ends the run without another model call when all writes were saved or one was
 cancelled. `trim` also repairs tool calls that lost their result, because providers reject them.
 
-**Failures.** `name_failures` in `middleware.py` turns the failures we expect into a `ModelFailure`
-with a reason. `telegram.py` picks the text (`model_<reason>` in `texts.yaml`) and logs one line. Any
+**Failures.** `name_failures` in `agent/middleware.py` turns the failures we expect into a `ModelFailure`
+with a reason. `chat/bot.py` picks the text (`model_<reason>` in `texts.yaml`) and logs one line. Any
 other exception must keep its traceback, so add to the known ones explicitly. Only `busy` is retried,
 inside the deadline of the whole message (`ChatContext.deadline`), which never interrupts a tool.
 After a tap on save, never tell the person to try again unless the save failed. What the person reads
 instead of an answer goes in the history before their next message (`_unanswered`), so the model knows
 why the request failed. It waits in memory, so a restart loses it.
 
-**Tools per chat.** `WRITE_TOOLS_BY_KIND` and `READ_TOOLS_BY_KIND` in `tools.py` are the allowlist.
+**Tools per chat.** `WRITE_TOOLS_BY_KIND` and `READ_TOOLS_BY_KIND` in `agent/tools.py` are the allowlist.
 It is applied twice: when tools are offered to the model, and again when one is called. A new tool
 must be listed there or it is refused; a listed write tool gets validation and approval
 automatically, but `render_card` must know how to draw it. Raise `InvalidCallError` for mistakes the
 model can correct; any other exception is logged and hidden from it.
 
-**Excel reports.** `report.py` has one report per kind of chat: `build_shared_report` (balance and
+**Excel reports.** `reports/excel.py` has one report per kind of chat: `build_shared_report` (balance and
 paybacks, group) and `build_personal_report` (what the sender bears, whoever paid, private chat). They
 only choose rows and totals, and `_write_file` writes both.
 
-**The model's SQL.** `query_expenses` runs model-written SQL through `queries.py` on a read-only
+**The model's SQL.** `query_expenses` runs model-written SQL through `agent/queries.py` on a read-only
 connection with row and time limits. The system prompt gets the schema from the SQLAlchemy tables, so
 a column change reaches the model by itself, but the explanations in `config/prompt.md` do not.
 

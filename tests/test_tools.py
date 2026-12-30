@@ -8,9 +8,7 @@ from langchain.tools import ToolRuntime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from expense_bot.config import OTHER, REFERENCE
-from expense_bot.db import Expense, Settlement, Subcategory
-from expense_bot.tools import (
+from expense_bot.agent.tools import (
     READ_TOOLS_BY_KIND,
     WRITE_TOOLS,
     InvalidCallError,
@@ -18,6 +16,8 @@ from expense_bot.tools import (
     check_write,
     is_allowed,
 )
+from expense_bot.config import OTHER, REFERENCE
+from expense_bot.db import Expense, Settlement, Subcategory
 from tests.fakes import ANNA, BRUNO, GROUP
 
 NEW = {"amount": 20, "subcategory": "Supermercato", "occurred_on": "2026-12-26"}

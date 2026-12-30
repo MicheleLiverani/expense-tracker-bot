@@ -7,7 +7,11 @@ from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER, REFERENCE, Settings
 from expense_bot.db import Expense, Settlement, Subcategory, compute_balance, find_by_name
-from expense_bot.report import _list_personal_cells, build_personal_report, build_shared_report
+from expense_bot.reports.excel import (
+    _list_personal_cells,
+    build_personal_report,
+    build_shared_report,
+)
 
 DAY = date(2026, 12, 26)
 
@@ -186,7 +190,7 @@ def test_edit_during_the_export_is_not_half_seen(sections, engine, add, monkeypa
             admin.get_one(Expense, moved).occurred_on = date(2026, 12, 1)
         return compute_balance(session, before)
 
-    monkeypatch.setattr("expense_bot.report.compute_balance", edit_then_compute)
+    monkeypatch.setattr("expense_bot.reports.excel.compute_balance", edit_then_compute)
     _table, (opening, *_totals, closing), _notes = sections()
     assert (opening[8], closing[8]) == (50, 60)
 
@@ -407,7 +411,7 @@ def test_edit_during_the_personal_export_is_not_half_seen(
             admin.delete(hobby)
         return _list_personal_cells(*args)
 
-    monkeypatch.setattr("expense_bot.report._list_personal_cells", edit_then_list)
+    monkeypatch.setattr("expense_bot.reports.excel._list_personal_cells", edit_then_list)
     (_header, entry), _summary, _notes = read_sections(personal_report())
     assert entry[7:] == HOBBY
 

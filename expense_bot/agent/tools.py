@@ -13,6 +13,7 @@ from pydantic import Field, ValidationError
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from expense_bot.agent.queries import run_query
 from expense_bot.config import Settings, Texts
 from expense_bot.db import (
     MAX_AMOUNT,
@@ -27,8 +28,7 @@ from expense_bot.db import (
     find_by_name,
     to_money,
 )
-from expense_bot.queries import run_query
-from expense_bot.report import build_personal_report, build_shared_report
+from expense_bot.reports.excel import build_personal_report, build_shared_report
 
 READ_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
     SHARED: frozenset({"get_balance", "query_expenses", "export_shared_report"}),

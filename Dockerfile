@@ -13,4 +13,4 @@ COPY expense_bot ./expense_bot
 RUN useradd --uid 10001 --no-create-home app && mkdir /data && chown app /data
 USER app
 
-CMD ["python", "-m", "expense_bot.telegram"]
+CMD ["python", "-m", "expense_bot.main"]
