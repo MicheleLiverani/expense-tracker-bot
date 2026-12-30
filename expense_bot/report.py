@@ -1,6 +1,6 @@
 """Excel reports: one of the shared expenses and paybacks, one of what a person bears."""
 
-from collections.abc import Generator, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -19,9 +19,6 @@ from sqlalchemy.orm import Session
 from expense_bot.config import OTHER, REFERENCE, Role, Settings, Texts
 from expense_bot.db import Expense, Settlement, compute_balance
 
-BLUE = PatternFill("solid", fgColor="ADD8E6")
-PINK = PatternFill("solid", fgColor="FFC0CB")
-FILL_BY_PAYER: dict[str, PatternFill] = {REFERENCE: BLUE, OTHER: PINK}
 BOLD = Font(name="Calibri", size=11, bold=True)
 CENTRED = Alignment(horizontal="center", vertical="center", wrap_text=True)
 WRAPPED = Alignment(vertical="top", wrap_text=True)
@@ -30,19 +27,19 @@ DAY = "dd/mm/yyyy"
 TEXT = "General"
 MONEY = "#,##0.00"
 PERCENT = "0.00%"
-# Width in characters, number format and header colour, in the order of the headers.
-type Column = tuple[int, str, PatternFill | None]
+# Width in characters, number format and whose color the header has, in the order of the headers.
+type Column = tuple[int, str, Role | None]
 SHARED_COLUMNS: tuple[Column, ...] = (
     (12, DAY, None),
     (40, TEXT, None),
     (11, MONEY, None),
     (9, PERCENT, None),
-    (11, MONEY, BLUE),
-    (11, MONEY, PINK),
-    (11, MONEY, BLUE),
-    (11, MONEY, PINK),
-    (12, MONEY, BLUE),
-    (12, MONEY, PINK),
+    (11, MONEY, REFERENCE),
+    (11, MONEY, OTHER),
+    (11, MONEY, REFERENCE),
+    (11, MONEY, OTHER),
+    (12, MONEY, REFERENCE),
+    (12, MONEY, OTHER),
     (26, TEXT, None),
     (30, TEXT, None),
 )
@@ -61,10 +58,13 @@ PERSONAL_COLUMNS: tuple[Column, ...] = (
 
 @dataclass(frozen=True)
 class _Row:
-    """A row of the table or of the summary, with one cell per column."""
+    """A row of the table or of the summary, with one cell per column.
+
+    It has the color of the person who paid, if there is one.
+    """
 
     cells: Sequence[object]
-    fill: PatternFill | None = None
+    payer: str | None = None
     bold: bool = False
 
 
@@ -82,7 +82,7 @@ def build_shared_report(
     engine : Engine
         The expenses database.
     settings : Settings
-        Gives the two people and the currency, which names the sheet.
+        Gives the two people with their colors, and the currency, which names the sheet.
     texts : Texts
         Gives the file name, the headers, the labels and the notes.
     since, until : date
@@ -123,7 +123,7 @@ def build_shared_report(
     reference, other = settings.people.names
     return _write_file(
         name=texts.shared_report_name.format(since=since, until=until),
-        currency=settings.locale.currency,
+        settings=settings,
         columns=SHARED_COLUMNS,
         headers=[h.format(reference=reference, other=other) for h in texts.shared_report_headers],
         rows=rows,
@@ -145,7 +145,7 @@ def build_personal_report(
     engine : Engine
         The expenses database.
     settings : Settings
-        Gives the two people and the currency, which names the sheet.
+        Gives the two people with their colors, and the currency, which names the sheet.
     texts : Texts
         Gives the file name, the headers, the labels and the notes.
     person : str
@@ -173,7 +173,7 @@ def build_personal_report(
         rows = [
             _Row(
                 _list_personal_cells(expense, role, due, settings, texts),
-                FILL_BY_PAYER[expense.person],
+                expense.person,
             )
             for expense, due in found
         ]
@@ -187,7 +187,7 @@ def build_personal_report(
     )
     return _write_file(
         name=texts.personal_report_name.format(since=since, until=until),
-        currency=settings.locale.currency,
+        settings=settings,
         columns=PERSONAL_COLUMNS,
         headers=[header.format(person=person) for header in texts.personal_report_headers],
         rows=rows,
@@ -207,7 +207,7 @@ def _open_snapshot(engine: Engine) -> Generator[Session]:
 def _write_file(
     *,
     name: str,
-    currency: str,
+    settings: Settings,
     columns: Sequence[Column],
     headers: Sequence[str],
     rows: Sequence[_Row],
@@ -217,13 +217,18 @@ def _write_file(
     """Write the table, the summary under it and the notes, in a new temporary folder."""
     book = Workbook()
     sheet = book.worksheets[0]
-    sheet.title = currency
-    _append_header(sheet, columns, headers)
+    sheet.title = settings.locale.currency
+    # Excel takes six hexadecimal digits, without the # and the transparency.
+    fills: dict[str, PatternFill] = {
+        role: PatternFill("solid", fgColor=person.color.as_hex("long")[1:7])
+        for role, person in zip((REFERENCE, OTHER), settings.people.both, strict=True)
+    }
+    _append_header(sheet, columns, headers, fills)
     for row in rows:
-        _append_row(sheet, columns, row)
+        _append_row(sheet, columns, row, fills)
     sheet.append([])
     for cells in summary:
-        _append_row(sheet, columns, _Row(cells, bold=True))
+        _append_row(sheet, columns, _Row(cells, bold=True), fills)
     sheet.append([])
     for note in notes:
         sheet.append([None, note])
@@ -233,15 +238,20 @@ def _write_file(
     return path
 
 
-def _append_header(sheet: Worksheet, columns: Sequence[Column], headers: Sequence[str]) -> None:
+def _append_header(
+    sheet: Worksheet,
+    columns: Sequence[Column],
+    headers: Sequence[str],
+    fills: Mapping[str, PatternFill],
+) -> None:
     """Add the header, and set up the columns and the printed page."""
     sheet.append(headers)
-    for cell, (width, _, fill) in zip(sheet[1], columns, strict=True):
+    for cell, (width, _, owner) in zip(sheet[1], columns, strict=True):
         sheet.column_dimensions[cell.column_letter].width = width
         cell.font = BOLD
         cell.alignment = CENTRED
-        if fill:
-            cell.fill = fill
+        if owner:
+            cell.fill = fills[owner]
     sheet.freeze_panes = "A2"
     sheet.print_title_rows = "1:1"
     sheet.page_setup.orientation = "landscape"
@@ -250,14 +260,16 @@ def _append_header(sheet: Worksheet, columns: Sequence[Column], headers: Sequenc
     sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
 
 
-def _append_row(sheet: Worksheet, columns: Sequence[Column], row: _Row) -> None:
+def _append_row(
+    sheet: Worksheet, columns: Sequence[Column], row: _Row, fills: Mapping[str, PatternFill]
+) -> None:
     """Add one row of the table or of the summary."""
     sheet.append([ILLEGAL_CHARACTERS_RE.sub("", c) if isinstance(c, str) else c for c in row.cells])
     for cell, (_, number_format, _) in zip(sheet[sheet.max_row], columns, strict=True):
         cell.number_format = number_format
         cell.alignment = WRAPPED
-        if row.fill:
-            cell.fill = row.fill
+        if row.payer:
+            cell.fill = fills[row.payer]
         if row.bold:
             cell.font = BOLD
         if cell.data_type == "f":  # text such as "=1+1" is not a formula
@@ -266,14 +278,14 @@ def _append_row(sheet: Worksheet, columns: Sequence[Column], row: _Row) -> None:
 
 def _build_entry_row(entry: Expense | Settlement, settings: Settings, texts: Texts) -> _Row:
     """Return the row of an expense or a payback, coloured by who paid."""
-    fill = FILL_BY_PAYER[entry.person]
     if isinstance(entry, Expense):
-        return _Row(_list_shared_cells(entry), fill)
+        return _Row(_list_shared_cells(entry), entry.person)
     reference, other = settings.people.names
     payer, payee = (reference, other) if entry.person == REFERENCE else (other, reference)
     line = texts.settlement_line.format(payer=payer, payee=payee)
     label = f"{texts.report_settlement}: {line}"
-    return _Row(_list_change_cells(entry.occurred_on, label, entry.balance_change), fill, bold=True)
+    cells = _list_change_cells(entry.occurred_on, label, entry.balance_change)
+    return _Row(cells, entry.person, bold=True)
 
 
 def _list_shared_cells(expense: Expense) -> list[object]:

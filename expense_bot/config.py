@@ -21,6 +21,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_extra_types.color import Color
 
 # The database stores who paid as a role, so names and ids live only in the settings.
 Role = Literal["reference", "other"]
@@ -47,6 +48,7 @@ class PersonSettings(_Group):
     id: int
     name: str
     emoji: str
+    color: Color
 
 
 class PeopleSettings(_Group):
@@ -55,27 +57,39 @@ class PeopleSettings(_Group):
     reference_id: int = Field(alias="REFERENCE_PERSON_ID")
     reference_name: str = Field(alias="REFERENCE_PERSON_NAME")
     reference_emoji: str = Field("👤", alias="REFERENCE_PERSON_EMOJI")
+    reference_color: Color = Field(Color("lightblue"), alias="REFERENCE_PERSON_COLOR")
     other_id: int = Field(alias="OTHER_PERSON_ID")
     other_name: str = Field(alias="OTHER_PERSON_NAME")
     other_emoji: str = Field("👤", alias="OTHER_PERSON_EMOJI")
+    other_color: Color = Field(Color("pink"), alias="OTHER_PERSON_COLOR")
 
     @model_validator(mode="after")
     def _check_people_differ(self) -> Self:
         if self.reference_id == self.other_id or self.reference_name == self.other_name:
             raise ValueError("REFERENCE_PERSON and OTHER_PERSON must have different ids and names")
+        if self.reference_color == self.other_color:
+            raise ValueError("REFERENCE_PERSON_COLOR and OTHER_PERSON_COLOR must be different")
         return self
 
     @property
     def reference(self) -> PersonSettings:
         """The person whose part the share factors give."""
         return PersonSettings(
-            id=self.reference_id, name=self.reference_name, emoji=self.reference_emoji
+            id=self.reference_id,
+            name=self.reference_name,
+            emoji=self.reference_emoji,
+            color=self.reference_color,
         )
 
     @property
     def other(self) -> PersonSettings:
         """The person who owes the rest."""
-        return PersonSettings(id=self.other_id, name=self.other_name, emoji=self.other_emoji)
+        return PersonSettings(
+            id=self.other_id,
+            name=self.other_name,
+            emoji=self.other_emoji,
+            color=self.other_color,
+        )
 
     @property
     def both(self) -> tuple[PersonSettings, PersonSettings]:

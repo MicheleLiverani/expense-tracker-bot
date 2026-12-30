@@ -59,6 +59,7 @@ def test_required_values_and_paths(env, tmp_path):
     assert s.people.names == ("Anna", "Bruno")
     assert [s.people.get_role(name) for name in s.people.names] == ["reference", "other"]
     assert s.people.reference.emoji == s.people.other.emoji == "👤"
+    assert [str(person.color) for person in s.people.both] == ["lightblue", "pink"]
     assert s.app.expenses_db == tmp_path / "expenses.db"
     assert s.app.conversations_db == tmp_path / "conversations.db"
 
@@ -108,6 +109,7 @@ def test_blank_secret_is_refused(env, name, blank):
         {"MODEL_TEMPERATURE": "-1"},
         {"OTHER_PERSON_ID": "1"},
         {"OTHER_PERSON_NAME": "Anna"},
+        {"OTHER_PERSON_COLOR": "#add8e6"},  # the one of the reference person
     ],
 )
 def test_invalid_values_rejected(env, change):
@@ -127,6 +129,12 @@ def test_model_without_provider_is_explained(env):
         Settings.from_env(env | {"MODEL": "openrouter/free"})
     model = "openrouter:openrouter/free"
     assert Settings.from_env(env | {"MODEL": model}).model.name == model
+
+
+@pytest.mark.parametrize("color", ["rosa", "##C6EFCE"])
+def test_wrong_color_is_explained(env, color):
+    with pytest.raises(SystemExit, match="OTHER_PERSON_COLOR: .*not a valid color"):
+        Settings.from_env(env | {"OTHER_PERSON_COLOR": color})
 
 
 def test_error_does_not_show_values(env):
