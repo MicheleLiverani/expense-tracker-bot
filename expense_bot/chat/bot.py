@@ -353,7 +353,7 @@ class Bot:
         # Files are deleted once sent, so they are never sent twice.
         reports = [file for file in files if file.exists()]
         # The model can say nothing, or make a call too broken to run. Do not stay silent.
-        if is_answer and not (last.text or reports):
+        if is_answer and not (last.text or files):
             raise ModelFailure("empty", "no text and no valid call")
         try:
             for report in reports:
