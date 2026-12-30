@@ -2,7 +2,6 @@
 
 import logging
 from contextlib import AsyncExitStack
-from datetime import time
 from typing import cast
 
 import httpx
@@ -20,8 +19,6 @@ from expense_bot.db import make_engine
 logger = logging.getLogger(__name__)
 
 MONDAY = 1  # the library counts from Sunday
-WEEKLY_TIME = time(9)
-MONTHLY_TIME = time(9, 1)  # on the 1st, which can be a Monday: one summary after the other
 LATE = {"misfire_grace_time": None}  # late is better than never
 
 
@@ -34,6 +31,42 @@ def build_request() -> HTTPXRequest:
         A message cannot arrive twice, because only the connection is repeated.
     """
     return HTTPXRequest(httpx_kwargs={"transport": httpx.AsyncHTTPTransport(retries=3)})
+
+
+def plan_summaries(queue: JobQueue, bot: Bot, settings: Settings) -> None:
+    """Add the weekly and monthly summaries of every chat, unless they are switched off.
+
+    Parameters
+    ----------
+    queue : JobQueue
+        Where to add them.
+    bot : Bot
+        Sends them.
+    settings : Settings
+        Gives the chats, what is switched on, and the times.
+    """
+    summaries, timezone = settings.summaries, settings.locale.timezone
+    # A private chat has the same id as the person. The group is for both.
+    chats = {person.id: person.name for person in settings.people.both}
+    for chat_id, person in (chats | {settings.telegram.group_id: None}).items():
+        if summaries.weekly:
+            queue.run_daily(
+                bot.send_summary,
+                summaries.weekly_time.replace(tzinfo=timezone),
+                days=(MONDAY,),
+                chat_id=chat_id,
+                data=("week", person),
+                job_kwargs=LATE,
+            )
+        if summaries.monthly:
+            queue.run_monthly(
+                bot.send_summary,
+                summaries.monthly_time.replace(tzinfo=timezone),
+                day=1,
+                chat_id=chat_id,
+                data=("month", person),
+                job_kwargs=LATE,
+            )
 
 
 def main() -> None:
@@ -60,26 +93,7 @@ def main() -> None:
         application.add_handler(MessageHandler(message_filter, bot.on_message))
         application.add_handler(CallbackQueryHandler(bot.on_tap))
         application.add_error_handler(bot.on_error)
-        queue = cast("JobQueue", application.job_queue)
-        # A private chat has the same id as the person. The group is for both.
-        chats = {person.id: person.name for person in settings.people.both}
-        for chat_id, person in (chats | {settings.telegram.group_id: None}).items():
-            queue.run_daily(
-                bot.send_summary,
-                WEEKLY_TIME.replace(tzinfo=settings.locale.timezone),
-                days=(MONDAY,),
-                chat_id=chat_id,
-                data=("week", person),
-                job_kwargs=LATE,
-            )
-            queue.run_monthly(
-                bot.send_summary,
-                MONTHLY_TIME.replace(tzinfo=settings.locale.timezone),
-                day=1,
-                chat_id=chat_id,
-                data=("month", person),
-                job_kwargs=LATE,
-            )
+        plan_summaries(cast("JobQueue", application.job_queue), bot, settings)
         logger.info("Bot started")
 
     async def stop(_: Application) -> None:

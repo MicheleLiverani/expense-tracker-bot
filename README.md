@@ -11,7 +11,8 @@ expense. Nothing is saved until one of you taps **Salva**.
   category, and the change from the one before. The group gets the shared expenses, and each of you your
   personal ones in the private chat. Press **Start** in your private chat once, or Telegram does not let
   the bot write first. If the bot is off at that time, that summary is skipped. If its computer goes to
-  sleep in the days before, the message comes late.
+  sleep in the days before, the message comes late. The env file can change the times, or
+  switch off either one.
 - **Tables:** ask for the spending by category, month by month, or one expense at a time. The
   numbers come straight from the database, not from the model.
 - The Excel files include both the first and the last day you ask for.
@@ -116,7 +117,7 @@ who paid.
 
 | What | Where |
 |---|---|
-| Limits, language, currency, model | env file, see `.env.example` |
+| Limits, language, currency, model, summaries | env file, see `.env.example` |
 | Names, Telegram ids, emojis, colors in the Excel files | env file. Past expenses follow, so never swap the two people |
 | Instructions and examples for the model | `config/prompt.md`, `config/chat_*.md` |
 | Card and button texts | `config/texts.yaml` |

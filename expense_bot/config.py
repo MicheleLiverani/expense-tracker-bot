@@ -5,7 +5,7 @@ This is the only module that holds default values.
 
 import os
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Literal, NoReturn, Self
 from zoneinfo import ZoneInfo
@@ -153,6 +153,24 @@ class LocaleSettings(_Group):
         return moment.astimezone(self.timezone).date()
 
 
+class SummarySettings(_Group):
+    """The messages with the last week and the last month."""
+
+    weekly: bool = Field(True, alias="WEEKLY_SUMMARY")
+    weekly_time: time = Field(time(9), alias="WEEKLY_SUMMARY_TIME")
+    monthly: bool = Field(True, alias="MONTHLY_SUMMARY")
+    # The 1st can be a Monday: one after the other.
+    monthly_time: time = Field(time(9, 1), alias="MONTHLY_SUMMARY_TIME")
+
+    @field_validator("weekly_time", "monthly_time", mode="before")
+    @classmethod
+    def _read_time(cls, value: str) -> time:
+        try:
+            return datetime.strptime(value, "%H:%M").time()
+        except ValueError:
+            raise ValueError("write it as hours and minutes, such as 09:00") from None
+
+
 class LimitSettings(_Group):
     """Limits on incoming messages and on queries."""
 
@@ -187,6 +205,7 @@ class Settings(_Group):
     model: ModelSettings
     admin: AdminSettings
     locale: LocaleSettings
+    summaries: SummarySettings
     limits: LimitSettings
     app: AppSettings
 

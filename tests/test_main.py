@@ -2,13 +2,15 @@ import asyncio
 import logging
 import shutil
 import socket
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
-from telegram.ext import Application
+from telegram.ext import Application, JobQueue
 
 from expense_bot.chat.bot import message_filter
-from expense_bot.main import build_request, main
+from expense_bot.config import Settings
+from expense_bot.main import build_request, main, plan_summaries
 from tests.conftest import CONFIG_DIR
 from tests.fakes import ANNA, BRUNO, GROUP, NOW
 
@@ -61,6 +63,29 @@ def test_main_starts_and_stops_the_bot(real_env, engine, monkeypatch):
     compact.assert_awaited_once()
     # Their lower levels can log the token of the bot.
     assert [library.level for library in libraries] == [logging.WARNING] * 2
+
+
+@pytest.mark.parametrize(
+    ("changes", "planned"),
+    [
+        ({"WEEKLY_SUMMARY": "false"}, {("month", "2027-01-01T09:01:00+01:00")}),
+        ({"MONTHLY_SUMMARY": "false"}, {("week", "2026-12-28T09:00:00+01:00")}),
+        ({"WEEKLY_SUMMARY": "false", "MONTHLY_SUMMARY": "false"}, set()),
+        (
+            {"WEEKLY_SUMMARY_TIME": "18:30", "MONTHLY_SUMMARY_TIME": "7:15", "TIMEZONE": "UTC"},
+            {("week", "2026-12-28T18:30:00+00:00"), ("month", "2027-01-01T07:15:00+00:00")},
+        ),
+    ],
+)
+def test_summaries_follow_the_settings(env, changes, planned):
+    queue = JobQueue()
+    plan_summaries(queue, AsyncMock(), Settings.from_env(env | changes))
+    jobs = queue.jobs()
+    found = {
+        (cast("tuple", job.data)[0], job.job.trigger.get_next_fire_time(None, NOW).isoformat())
+        for job in jobs
+    }
+    assert (found, len(jobs)) == (planned, 3 * len(planned))
 
 
 def test_main_stops_at_once_if_a_prompt_is_broken(real_env, engine, monkeypatch, tmp_path):
