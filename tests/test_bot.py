@@ -17,11 +17,13 @@ from expense_bot.chat.bot import (
 )
 from expense_bot.config import Settings
 from expense_bot.db import Expense
+from tests.fakes import ANNA as ANNA_CHAT
 from tests.fakes import (
     CONTEXT,
     NOW,
     PERSONAL_ARGS,
     FakeChat,
+    Phone,
     ScriptedModel,
     calls,
     query,
@@ -655,6 +657,113 @@ def test_report_is_removed_even_if_it_cannot_be_sent(play, add, tmp_path, monkey
 
     play(ScriptedModel(calls(("export_personal_report", {})), "Ecco."), scenario)
     assert not folder.exists()
+
+
+TABLE = ("show_expenses", {"scope": "shared"})
+
+
+def test_table_is_sent_once_before_the_answer(play, add, tmp_path, monkeypatch):
+    """It must not come back when a card of the same message is decided."""
+    add()
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    group = FakeChat(GROUP)
+    model = ScriptedModel(
+        calls(TABLE), "Avete speso 20 euro.", calls(TABLE, shared()), "Ecco.", "ciao"
+    )
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "le spese di dicembre?"), CONTEXT)
+        assert (len(group.tables), group.texts) == (1, ["Avete speso 20 euro."])
+        await bot.on_message(written(group, ANNA, "ancora, e Eurospin 20"), CONTEXT)
+        await bot.on_tap(tapped(group, ANNA, group.sent[1], 0), CONTEXT)
+        await bot.on_message(written(group, ANNA, "grazie"), CONTEXT)
+
+    play(model, scenario)
+    assert len(group.tables) == 2
+    assert all("Eurospin" in table for table in group.tables)
+    assert not [*tmp_path.rglob("table.html")]
+    assert group.files == []
+
+
+@pytest.mark.parametrize("tool", [TABLE, ("export_personal_report", {})])
+def test_file_is_sent_even_if_the_model_fails_after_making_it(play, add, texts, tool):
+    add()
+    chat = FakeChat(ANNA)
+    model = ScriptedModel(calls(tool), ModelFailure("slow", "detail"), "ciao")
+
+    async def scenario(bot):
+        phone = Phone(bot)
+        phone.chats[ANNA] = chat
+        await phone.write(ANNA_CHAT, "le spese?")
+        assert (len(chat.tables + chat.files), chat.texts) == (1, [texts.model_slow])
+        await phone.write(ANNA_CHAT, "grazie")
+
+    play(model, scenario)
+    assert len(chat.tables + chat.files) == 1
+
+
+def test_refused_table_does_not_hide_why_the_model_failed(play, add, texts):
+    add()
+    chat = FakeChat(ANNA)
+    chat.table_error = BadRequest("unsupported tag")
+
+    async def scenario(bot):
+        phone = Phone(bot)
+        phone.chats[ANNA] = chat
+        await phone.write(ANNA_CHAT, "le spese?")
+
+    play(ScriptedModel(calls(TABLE), ModelFailure("slow", "detail")), scenario)
+    assert chat.texts == [texts.model_slow]
+
+
+def test_refused_table_leaves_the_answer(play, add, caplog):
+    add()
+    chat = FakeChat(ANNA)
+    chat.table_error = BadRequest("unsupported tag")
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "le spese?"), CONTEXT)
+
+    play(ScriptedModel(calls(TABLE), "Avete speso 20 euro."), scenario)
+    assert chat.texts == ["Avete speso 20 euro."]
+    assert "A table was not sent: unsupported tag" in caplog.text
+
+
+def test_refused_table_leaves_the_card(play, add):
+    add()
+    group = FakeChat(GROUP)
+    group.table_error = BadRequest("unsupported tag")
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "le spese, e Eurospin 20"), CONTEXT)
+
+    play(ScriptedModel(calls(TABLE, shared())), scenario)
+    (card,) = group.sent
+    assert card.buttons
+
+
+def test_refused_table_without_an_answer_is_a_failure(play, add):
+    add()
+    chat = FakeChat(ANNA)
+    chat.table_error = BadRequest("unsupported tag")
+
+    async def scenario(bot):
+        with pytest.raises(BadRequest):
+            await bot.on_message(written(chat, ANNA, "le spese?"), CONTEXT)
+
+    play(ScriptedModel(calls(TABLE), ""), scenario)
+
+
+def test_file_of_an_earlier_message_is_not_an_answer(play, add):
+    add()
+    chat = FakeChat(ANNA)
+
+    async def scenario(bot):
+        await bot.on_message(written(chat, ANNA, "excel"), CONTEXT)
+        with pytest.raises(ModelFailure, match="empty"):
+            await bot.on_message(written(chat, ANNA, "e a novembre?"), CONTEXT)
+
+    play(ScriptedModel(calls(("export_personal_report", {})), "Ecco.", ""), scenario)
 
 
 def test_file_sent_before_the_tap_counts_as_an_answer(play, add):

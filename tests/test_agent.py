@@ -252,7 +252,8 @@ def test_model_is_offered_the_tools_of_the_chat(talk, ctx, tools):
         await phone.write(ctx, "ciao")
 
     talk(model, scenario)
-    assert model.offered == [{"get_balance", "query_expenses"} | tools]
+    show = {"show_category_totals", "show_expenses", "show_monthly_trend"}
+    assert model.offered == [{"get_balance", "query_expenses"} | show | tools]
 
 
 @pytest.mark.parametrize(

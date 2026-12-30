@@ -255,6 +255,21 @@ class Texts(BaseModel):
     report_personal_total: str
     report_shared_total: str
     personal_report_notes: list[str]
+    table_shared: str
+    table_personal: str
+    table_category: str
+    table_total: str
+    table_subcategories: str
+    table_count: str
+    table_in_progress: str
+    table_average: str
+    table_highest: str
+    table_day: str
+    table_expense: str
+    table_payer: str
+    table_more: str
+    table_newest: str
+    months: list[str] = Field(min_length=12, max_length=12)
 
 
 def load_texts(config_dir: Path) -> Texts:
