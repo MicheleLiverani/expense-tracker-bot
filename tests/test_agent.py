@@ -315,6 +315,7 @@ BUSY = [
     refused(429),
     refused(408),
     refused(502, status=200),
+    refused(503),
     refused(402, {"limit_source": "openrouter_in_flight_budget"}),
     httpx.Response(200, json={"strange": True}),
     httpx.RemoteProtocolError("dropped"),
