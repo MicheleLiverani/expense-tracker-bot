@@ -180,6 +180,12 @@ def test_widget_period_starts_on_the_first(run, add):
     assert result.artifact["caption"] == "Spese condivise · novembre 2026: 20,00 EUR"
 
 
+@pytest.mark.parametrize("name", ["show_expenses", "show_category_totals"])
+def test_widget_of_a_reversed_period_is_explained(run, name):
+    with pytest.raises(InvalidCallError, match="after its last day"):
+        run(ANNA, name, scope="shared", since="2026-12-20", until="2026-12-10")
+
+
 def test_widget_of_one_category(run, add):
     add()
     add(subcategory="Hobby", description="Colori")

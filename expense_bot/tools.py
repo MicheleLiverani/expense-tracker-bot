@@ -109,9 +109,12 @@ def is_allowed(tool_name: str, kind: Kind) -> bool:
 
 
 def _choose_period(today: date, since: date | None, until: date | None) -> tuple[date, date]:
-    """Fill in the days the model left out: from the 1st of the last month asked, to today."""
+    """Fill in the days the model left out, and refuse a period that ends before it starts."""
     last = until or today
-    return since or last.replace(day=1), last
+    first = since or last.replace(day=1)
+    if first > last:
+        raise InvalidCallError(f"The period starts on {first}, after its last day, {last}")
+    return first, last
 
 
 def _export_report(
