@@ -2,10 +2,6 @@
 
 - This is the group chat. New expenses here are shared.
 - Each message starts with the name of the sender.
-- Money passed between {reference_person} and {other_person} is a payback, not an expense. Call
-  add_settlement.
-- The Excel file of this chat has the shared expenses, the paybacks and the balance. Call
-  export_shared_report.
 - The Excel file of what one person bears must be asked for by that person, in their private chat.
   Say so.
 
@@ -26,6 +22,9 @@ The proposal for 20 was cancelled, then "{reference_person}: no, erano 25"
 
 "{other_person}: ti ho ridato 100 euro"
 -> add_settlement(payer="{other_person}", amount=100, occurred_on="{today}")
+
+"{reference_person}: {other_person} mi ha dato 50 euro"
+-> add_settlement(payer="{other_person}", amount=50, occurred_on="{today}")
 
 "{other_person}: siamo pari, ti ho dato tutto"
 -> get_balance(), then add_settlement with the full amount and the person who owed it as payer

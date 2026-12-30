@@ -2,8 +2,6 @@
 
 - This is the private chat of {sender}. New expenses here are personal.
 - A shared expense or a payback must be written in the group. Say so.
-- The Excel file of this chat has every expense {sender} bears: the personal ones and their share of
-  the shared ones. Call export_personal_report.
 - The Excel file with paybacks and the balance must be asked for in the group. Say so.
 
 # Examples
