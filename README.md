@@ -124,5 +124,5 @@ uv sync
 ./check.sh   # ruff, ty and pytest
 ```
 
-With Claude Code, `/work-through-todo` turns the open points of a local `TODO.md` into reviewed pull
-requests. Related points share one.
+With Claude Code, `/work-through-todo` does the open points of a local `TODO.md` on local branches,
+then opens a few reviewed pull requests.
