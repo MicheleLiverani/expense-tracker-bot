@@ -22,6 +22,9 @@ x-app: &app
   tmpfs: [/tmp]
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
 
 x-after-init: &after-init
   depends_on:
@@ -37,6 +40,7 @@ services:
 
   bot:
     <<: [*app, *after-init]
+    stop_grace_period: 75s  # longer than MODEL_TIMEOUT_SECONDS, to finish the current answer
 
   admin:
     <<: [*app, *after-init]

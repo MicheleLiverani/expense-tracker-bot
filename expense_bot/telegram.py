@@ -35,7 +35,7 @@ from expense_bot.agent import Conversation, Turn, build_model
 from expense_bot.cards import render_card
 from expense_bot.config import Settings, Texts, load_texts
 from expense_bot.db import PERSONAL, SHARED, make_engine
-from expense_bot.middleware import ModelFailure
+from expense_bot.middleware import ModelFailure, check_prompts
 from expense_bot.tools import ChatContext
 
 logger = logging.getLogger(__name__)
@@ -359,6 +359,7 @@ def main() -> None:
     texts = load_texts(settings.app.config_dir)
     model = build_model(settings)
     engine = make_engine(settings)
+    check_prompts(engine, settings)
     resources = AsyncExitStack()
 
     async def start(application: Application) -> None:

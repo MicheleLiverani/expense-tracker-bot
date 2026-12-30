@@ -92,7 +92,8 @@ who paid.
 | Card and button texts | `config/texts.yaml` |
 | Starter categories | `config/seed.yaml`, before the first start. Later, the admin page |
 
-After changing a file in `config/`, restart with `docker compose restart bot`.
+After changing a file in `config/`, restart with `docker compose restart bot`. If a prompt file is
+missing or has a wrong brace, the bot stops at once and the log names the file.
 
 ## Data
 
