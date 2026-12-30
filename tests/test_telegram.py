@@ -23,6 +23,7 @@ from expense_bot.telegram import (
 from tests.fakes import ScriptedModel, calls, query, refused, shared
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
+PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
 CONTEXT = SimpleNamespace(application=SimpleNamespace(create_task=asyncio.create_task))
 
 
@@ -543,23 +544,27 @@ def test_model_knows_that_the_answer_after_a_save_was_lost(play, texts):
 
     play(model, scenario)
     told, asked = model.seen[2][-2:]
-    assert (told.type, told.content) == ("ai", group.texts[1])
+    # Without the card, so that the model does not learn to write "Salvata" by itself.
+    assert (told.type, told.content) == ("ai", texts.partial.format(card="").strip())
     assert asked.content == "Anna: quindi?"
 
 
-def test_failure_that_cannot_be_recorded_adds_no_message(play, texts, monkeypatch, caplog):
-    """After a save, the general error would tell the person to try again."""
-    group = FakeChat(GROUP)
+def test_model_knows_that_a_card_never_arrived(play, texts):
+    """Without the text, it would see only a proposal that the person cancelled."""
+    chat = FakeChat(ANNA)
+    chat.failures = [TimedOut()]
+    model = ScriptedModel(calls(("add_personal_expense", PERSONAL_ARGS)), "Riproviamo.")
 
     async def scenario(bot):
-        await bot.on_message(written(group, ANNA, "20, e quanto dobbiamo?"), CONTEXT)
-        broken = AsyncMock(side_effect=OSError("disk full"))
-        monkeypatch.setattr(bot._conversation, "record_reply", broken)
-        await bot.on_tap(tapped(group, ANNA, group.sent[0], 0), CONTEXT)
+        update = written(chat, ANNA, "libro 20")
+        with pytest.raises(TimedOut) as caught:
+            await bot.on_message(update, CONTEXT)
+        await bot.on_error(update, SimpleNamespace(error=caught.value, **vars(CONTEXT)))
+        await bot.on_message(written(chat, ANNA, "perché?"), CONTEXT)
 
-    play(ScriptedModel(calls(shared(), query()), ConnectionError("down")), scenario)
-    assert group.texts[1:] == [texts.partial.format(card=group.texts[0])]
-    assert "disk full" in caplog.text
+    play(model, scenario)
+    assert [m.type for m in model.seen[1][1:]] == ["human", "ai", "tool", "ai", "human"]
+    assert model.seen[1][-2].content == texts.error
 
 
 @pytest.mark.parametrize("reason", ["slow", "too_long"])
@@ -606,7 +611,7 @@ def test_failure_message_arrives_later(play, texts, no_wait):
     async def scenario(bot):
         error = SimpleNamespace(error=ModelFailure("slow", "detail"), **vars(CONTEXT))
         await bot.on_error(written(chat, ANNA, "ciao"), error)
-        assert chat.failures == []  # the first attempt was refused
+        assert chat.texts == []
         await asyncio.sleep(0.05)
 
     play(ScriptedModel(), scenario)

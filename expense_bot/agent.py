@@ -112,6 +112,7 @@ class Conversation:
         self._saver = saver
         self._error = texts.error
         self._uncertain: set[str] = set()  # open cards that may already be saved
+        self._unanswered: dict[int, str] = {}  # what each chat read when a request failed
         self._limits = settings.model
         self._chat_ids = (
             settings.telegram.group_id,
@@ -162,19 +163,22 @@ class Conversation:
             The answer, the new cards, or both.
         """
         content = f"{ctx.person}: {text}" if ctx.kind == SHARED else text
-        messages = await self._run(ctx, {"messages": [HumanMessage(content)]}, "exit")
+        new: list[AnyMessage] = [HumanMessage(content)]
+        if told := self._unanswered.pop(ctx.chat_id, None):
+            new.insert(0, AIMessage(told))
+        messages = await self._run(ctx, {"messages": new}, "exit")
         turn = _build_turn(messages, await self.get_open_cards(ctx))
         # The model can answer nothing, or make a call too broken to run. Do not stay silent.
         if not (turn.reply or turn.cards or turn.reports):
-            await self.record_reply(ctx, self._error)
+            self.record_reply(ctx, self._error)
             return replace(turn, reply=self._error)
         return turn
 
-    async def record_reply(self, ctx: ChatContext, text: str) -> None:
-        """Add to the history what the person read instead of an answer of the model.
+    def record_reply(self, ctx: ChatContext, text: str) -> None:
+        """Remember what the person read instead of an answer of the model.
 
-        Without it the model, and its trace, would not know why the last request failed. While a
-        card is open nothing is added, because a new step would close it.
+        It goes in the history before their next message. Without it the model would not know why
+        their last request failed.
 
         Parameters
         ----------
@@ -183,11 +187,7 @@ class Conversation:
         text : str
             What the person read.
         """
-        state = await self._get_state(ctx.chat_id)
-        if not state.interrupts:
-            await self._agent.aupdate_state(
-                _build_run_config(ctx.chat_id), {"messages": [AIMessage(text)]}, as_node="model"
-            )
+        self._unanswered[ctx.chat_id] = text
 
     async def decide_card(
         self, ctx: ChatContext, card_id: str, approve: bool

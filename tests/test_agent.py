@@ -513,7 +513,7 @@ def test_model_reads_what_the_person_was_told(talk):
     async def scenario(chat):
         with pytest.raises(ConnectionError):
             await chat.answer_message(GROUP, "Eurospin 20")
-        await chat.record_reply(GROUP, "Il modello è occupato.")
+        chat.record_reply(GROUP, "Il modello è occupato.")
         await chat.answer_message(GROUP, "perché?")
 
     talk(model, scenario)
@@ -524,15 +524,18 @@ def test_model_reads_what_the_person_was_told(talk):
     ]
 
 
-def test_recording_a_reply_keeps_open_cards(talk, amounts):
-    async def scenario(chat):
-        (card,) = (await chat.answer_message(GROUP, "Eurospin 20")).cards
-        await chat.record_reply(GROUP, "Qualcosa è andato storto.")
-        assert await chat.get_open_cards(GROUP) == [card]
-        assert (await chat.decide_card(GROUP, card.id, approve=True))[0] == "saved"
+def test_a_failure_is_told_once_and_only_in_its_chat(talk):
+    model = ScriptedModel("zero", "uno", "due", "tre")
 
-    talk(ScriptedModel(calls(shared())), scenario)
-    assert amounts() == [20]
+    async def scenario(chat):
+        await chat.answer_message(GROUP, "ciao")
+        chat.record_reply(GROUP, "Il modello è occupato.")
+        for ctx in (ANNA, GROUP, GROUP):
+            await chat.answer_message(ctx, "ciao")
+
+    talk(model, scenario)
+    told = [[m.content for m in seen].count("Il modello è occupato.") for seen in model.seen]
+    assert told == [0, 0, 1, 1]
 
 
 BROKEN = {"name": "add_shared_expense", "args": '{"amount": 2', "id": "x", "error": None}

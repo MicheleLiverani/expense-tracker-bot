@@ -178,11 +178,14 @@ class Bot:
         except Exception as error:
             _log_failure(error, ctx)
             if outcome == "failed":
-                text = self._explain(error)
+                text = told = self._explain(error)
             else:
                 template = self._texts.missing_cards if turn.cards else self._texts.partial
                 text = template.format(card=_add_mark(query, mark))
-            await self._report_failure(chat, ctx, text, context)
+                # The model knows the card already, and could learn to write "saved" by itself.
+                told = template.format(card="").strip()
+            self._conversation.record_reply(ctx, told)
+            await self._send_surely(chat, text, context)
 
     async def on_error(self, update: object, context: Any) -> None:
         """Log a failure, and tell the person when there is one."""
@@ -192,17 +195,9 @@ class Bot:
             return
         chat, ctx = allowed
         _log_failure(context.error, ctx)
-        await self._report_failure(chat, ctx, self._explain(context.error), context)
-
-    async def _report_failure(
-        self, chat: Chat, ctx: ChatContext, text: str, context: ContextTypes.DEFAULT_TYPE
-    ) -> None:
-        """Tell the person about a failure, and let the model know what they read."""
+        text = self._explain(context.error)
+        self._conversation.record_reply(ctx, text)
         await self._send_surely(chat, text, context)
-        try:
-            await self._conversation.record_reply(ctx, text)
-        except Exception as error:  # they have their answer, and a second one could contradict it
-            _log_failure(error, ctx)
 
     def _get_allowed_chat(self, update: Any) -> tuple[Chat, ChatContext] | None:
         """Return the chat and its context, or None if this person or chat is not allowed."""
