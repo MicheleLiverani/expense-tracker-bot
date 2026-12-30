@@ -1,4 +1,6 @@
 import asyncio
+import logging
+import shutil
 import socket
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
@@ -22,6 +24,7 @@ from expense_bot.telegram import (
     main,
     message_filter,
 )
+from tests.conftest import CONFIG_DIR
 from tests.fakes import PERSONAL_ARGS, ScriptedModel, calls, query, refused, shared
 
 GROUP, ANNA, BRUNO, STRANGER = -100, 1, 2, 3
@@ -332,6 +335,7 @@ def test_unknown_outcome_does_not_become_cancelled(play, saved, texts, lose_resu
         with lose_results(bot._conversation):
             await bot.on_tap(first, CONTEXT)
         await bot.on_message(written(group, ANNA, "ultime spese?"), None)
+        assert group.texts[0].endswith(texts.unknown_outcome)
         await bot.on_tap(second, CONTEXT)
         second.callback_query.answer.assert_awaited_once_with(texts.unknown_outcome)
 
@@ -733,6 +737,22 @@ def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
     assert not any(folder.exists() for folder in folders)
 
 
+def test_report_is_removed_even_if_it_cannot_be_sent(play, add, tmp_path, monkeypatch):
+    add()
+    folder = tmp_path / "report"
+    folder.mkdir()
+    monkeypatch.setattr("expense_bot.report.mkdtemp", lambda: str(folder))
+    chat = FakeChat(ANNA)
+    chat.send_document = AsyncMock(side_effect=TimedOut())
+
+    async def scenario(bot):
+        with pytest.raises(TimedOut):
+            await bot.on_message(written(chat, ANNA, "excel"), None)
+
+    play(ScriptedModel(calls(("export_personal_report", {})), "Ecco."), scenario)
+    assert not folder.exists()
+
+
 def test_dates_follow_when_the_message_was_sent(play, add):
     """A message can wait while the bot is off. 23:30 UTC is already the next day in Rome."""
     add(occurred_on=date(2025, 3, 10))
@@ -750,16 +770,26 @@ def test_dates_follow_when_the_message_was_sent(play, add):
     assert [name for name, _ in chat.files] == ["mie_spese_2025-03-01_2025-03-15.xlsx"]
 
 
-def test_main_starts_and_stops_the_bot(env, engine, monkeypatch):
-    """Only the connection to Telegram is missing."""
+@pytest.fixture
+def real_env(env, monkeypatch):
     for name, value in (env | {"OPENROUTER_API_KEY": "key"}).items():
         monkeypatch.setenv(name, value)
+
+
+def test_main_starts_and_stops_the_bot(real_env, engine, monkeypatch):
+    """Only the connection to Telegram is missing."""
+    libraries = [logging.getLogger(name) for name in ("httpx", "httpcore")]
+    for library in libraries:
+        monkeypatch.setattr(library, "level", logging.DEBUG)
+    compact = AsyncMock()
+    monkeypatch.setattr("expense_bot.telegram.Conversation.compact_storage", compact)
     handled = []
 
     def run(application, allowed_updates):
         async def start_and_stop():
             await application.post_init(application)
             handled.extend(handler.callback.__name__ for handler in application.handlers[0])
+            assert application.handlers[0][0].filters is message_filter
             handled.extend(callback.__name__ for callback in application.error_handlers)
             await application.post_shutdown(application)
 
@@ -769,6 +799,17 @@ def test_main_starts_and_stops_the_bot(env, engine, monkeypatch):
     monkeypatch.setattr(Application, "run_polling", run)
     main()
     assert handled == ["on_message", "on_tap", "on_error"]
+    compact.assert_awaited_once()
+    # Their lower levels can log the token of the bot.
+    assert [library.level for library in libraries] == [logging.WARNING] * 2
+
+
+def test_main_stops_at_once_if_a_prompt_is_broken(real_env, engine, monkeypatch, tmp_path):
+    shutil.copytree(CONFIG_DIR, tmp_path / "config")
+    (tmp_path / "config" / "prompt.md").write_text("{typo}")
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config"))
+    with pytest.raises(SystemExit, match=r"prompt\.md"):
+        main()
 
 
 def test_only_new_text_messages_are_handled():

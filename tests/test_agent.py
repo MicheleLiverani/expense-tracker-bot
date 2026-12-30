@@ -181,14 +181,10 @@ def test_crash_while_saving_is_a_failed_card(talk, amounts, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("ctx", "call"),
-    [
-        (GROUP, ("get_balance", {})),
-        (GROUP, ("query_expenses", {"sql": "SELECT '\ud800'"})),
-        (GROUP, shared(1e30)),
-    ],
+    "call",
+    [("get_balance", {}), ("query_expenses", {"sql": "SELECT '\ud800'"}), shared(1e30)],
 )
-def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
+def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, call):
     model = ScriptedModel(calls(call), "Non riesco.", "ciao")
 
     def crash(*_):
@@ -197,9 +193,9 @@ def test_tool_failure_goes_back_to_the_model(talk, monkeypatch, ctx, call):
     monkeypatch.setattr("expense_bot.tools.compute_balance", crash)
 
     async def scenario(chat):
-        turn = await chat.answer_message(ctx, "prova")
+        turn = await chat.answer_message(GROUP, "prova")
         assert (turn.reply, turn.cards) == ("Non riesco.", [])
-        assert (await chat.answer_message(ctx, "ciao")).reply == "ciao"
+        assert (await chat.answer_message(GROUP, "ciao")).reply == "ciao"
 
     talk(model, scenario)
     result = model.seen[1][-1]
