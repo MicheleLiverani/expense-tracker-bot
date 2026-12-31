@@ -130,14 +130,18 @@ def _export_report(
     return f"The file from {first} to {last}, both included, is being sent.", str(path)
 
 
-def _send_table(table: Table | None) -> tuple[str, str | None]:
+def _send_table(
+    table: Table | None, period: tuple[date, date] | None = None
+) -> tuple[str, str | None]:
     """Write a table to a file, and return what to tell the model and the file, if any."""
+    # The model may have left the days out, and would not know which ones the answer is about.
+    days = f" from {period[0]} to {period[1]}, both included" if period else ""
     if table is None:
-        return "No expenses match. No table was sent.", None
+        return f"No expenses match{days}. No table was sent.", None
     summary, html = table
     path = Path(mkdtemp()) / "table.html"
     path.write_text(html, encoding="utf-8")
-    return f"The table is being sent. {summary}", str(path)
+    return f"The table{days} is being sent. {summary}", str(path)
 
 
 def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTool]:
@@ -278,7 +282,8 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         """Send a table with the spending of a period, by category and subcategory."""
         first, last = _choose_period(runtime.context.today, since, until)
         owner = get_owner(scope)
-        return _send_table(build_category_table(engine, settings, texts, owner, first, last))
+        table = build_category_table(engine, settings, texts, owner, first, last)
+        return _send_table(table, (first, last))
 
     @tool(response_format="content_and_artifact")
     def show_monthly_trend(
@@ -315,9 +320,8 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
             if category not in valid:
                 raise InvalidCallError(f"Unknown category. Use one of: {'; '.join(valid)}")
         owner = get_owner(scope)
-        return _send_table(
-            build_expense_table(engine, settings, texts, owner, first, last, category or None)
-        )
+        table = build_expense_table(engine, settings, texts, owner, first, last, category or None)
+        return _send_table(table, (first, last))
 
     return [
         add_shared_expense,

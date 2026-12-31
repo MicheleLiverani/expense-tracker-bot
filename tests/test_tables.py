@@ -4,8 +4,10 @@ from decimal import Decimal
 from html import unescape
 
 import pytest
+from sqlalchemy.orm import Session
 
 from expense_bot.config import OTHER
+from expense_bot.db import Subcategory, find_by_name
 from expense_bot.reports.tables import (
     build_category_table,
     build_expense_table,
@@ -68,6 +70,34 @@ def test_categories_of_one_person(build, add, person, total):
         ["🎉 Tempo Libero e Svago", total],
         ["Totale", total],
     ]
+
+
+def test_highest_category_comes_first(build, add):
+    add("10.00", "Hobby", **HALF)
+    add("30.00", "Supermercato", **HALF)
+    add("20.00", "Affitto", **HALF)
+    _, html = build(build_category_table, None, FIRST, LAST)
+    assert [row[1] for row in read_rows(html)[1:]] == ["30,00", "20,00", "10,00", "60,00"]
+
+
+def test_names_from_the_admin_page_and_texts_are_escaped(engine, settings, texts, add):
+    add("10.00", "Hobby", **HALF)
+    with Session(engine) as session, session.begin():
+        find_by_name(session, Subcategory, "Hobby").name = "Giochi <b> & arte"
+    texts = texts.model_copy(update={"table_subcategories": "Voci & <i>"})
+    table = build_category_table(engine, settings, texts, None, FIRST, LAST)
+    assert table
+    _, html = table
+    assert "<summary>Voci &amp; &lt;i&gt;</summary>" in html
+    assert "Giochi &lt;b&gt; &amp; arte: 10,00</li>" in html
+
+
+def test_average_is_rounded_half_up(build, add):
+    add("10.00", occurred_on=date(2026, 10, 1), **HALF)
+    add("10.01", occurred_on=date(2026, 11, 1), **HALF)
+    summary, html = build(build_trend_table, None, LAST, 3)
+    assert "Media dei mesi finiti: 10,01 EUR" in html
+    assert "10.01 on average" in summary
 
 
 def test_trend_leaves_the_current_month_out_of_the_average(build, add):
@@ -139,6 +169,15 @@ def test_long_list_says_what_is_missing(build, add):
     assert rows[1][0] == "31 dic 26"  # two years, so the year is needed
     assert "Mostrate le 50 più recenti." in html
     assert "Totale: 60,00 EUR" in html
+
+
+def test_list_of_fifty_hides_nothing(build, add):
+    for number in range(50):
+        add("1.00", description=f"n. {number}", **HALF)
+    _, html = build(build_expense_table, None, FIRST, LAST)
+    rows = read_rows(html)
+    assert (len(rows), rows[1][1]) == (51, "🛒 n. 49")  # the last one saved on that day
+    assert "Mostrate" not in html
 
 
 def test_nothing_to_show(build, add):
