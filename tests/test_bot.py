@@ -645,7 +645,7 @@ def test_every_report_is_sent_and_removed(play, add, tmp_path, monkeypatch):
     assert not any(folder.exists() for folder in folders)
 
 
-def test_report_is_removed_even_if_it_cannot_be_sent(play, add, tmp_path, monkeypatch):
+def test_report_is_removed_even_if_it_cannot_be_sent(play, add, texts, tmp_path, monkeypatch):
     add()
     folder = tmp_path / "report"
     folder.mkdir()
@@ -654,11 +654,11 @@ def test_report_is_removed_even_if_it_cannot_be_sent(play, add, tmp_path, monkey
     chat.send_document = AsyncMock(side_effect=TimedOut())
 
     async def scenario(bot):
-        with pytest.raises(TimedOut):
-            await bot.on_message(written(chat, ANNA, "excel"), None)
+        await bot.on_message(written(chat, ANNA, "excel"), None)
 
     play(ScriptedModel(calls(("export_personal_report", {})), "Ecco."), scenario)
     assert not folder.exists()
+    assert chat.texts == [f"Ecco.\n\n{texts.not_sent}"]
 
 
 TABLE = ("show_expenses", {"scope": "shared"})
@@ -704,21 +704,23 @@ def test_file_is_sent_even_if_the_model_fails_after_making_it(play, add, texts, 
     assert len(chat.tables + chat.files) == 1
 
 
-def test_refused_table_does_not_hide_why_the_model_failed(play, add, texts):
+@pytest.mark.parametrize("tool", [TABLE, ("export_personal_report", {})])
+def test_refused_file_does_not_hide_why_the_model_failed(play, add, texts, tool):
     add()
     chat = FakeChat(ANNA)
     chat.table_error = BadRequest("unsupported tag")
+    chat.send_document = AsyncMock(side_effect=TimedOut())
 
     async def scenario(bot):
         phone = Phone(bot)
         phone.chats[ANNA] = chat
         await phone.write(ANNA_CHAT, "le spese?")
 
-    play(ScriptedModel(calls(TABLE), ModelFailure("slow", "detail")), scenario)
+    play(ScriptedModel(calls(tool), ModelFailure("slow", "detail")), scenario)
     assert chat.texts == [texts.model_slow]
 
 
-def test_refused_table_leaves_the_answer(play, add, caplog):
+def test_refused_table_leaves_the_answer(play, add, texts, caplog):
     add()
     chat = FakeChat(ANNA)
     chat.table_error = BadRequest("unsupported tag")
@@ -727,11 +729,23 @@ def test_refused_table_leaves_the_answer(play, add, caplog):
         await bot.on_message(written(chat, ANNA, "le spese?"), CONTEXT)
 
     play(ScriptedModel(calls(TABLE), "Avete speso 20 euro."), scenario)
-    assert chat.texts == ["Avete speso 20 euro."]
-    assert "A table was not sent: unsupported tag" in caplog.text
+    assert chat.texts == [f"Avete speso 20 euro.\n\n{texts.not_sent}"]
+    assert "table.html was not sent: unsupported tag" in caplog.text
 
 
-def test_refused_table_leaves_the_card(play, add):
+def test_table_and_card_of_the_same_answer_are_both_sent(play, add):
+    add()
+    group = FakeChat(GROUP)
+
+    async def scenario(bot):
+        await bot.on_message(written(group, ANNA, "le spese, e Eurospin 20"), CONTEXT)
+
+    play(ScriptedModel(calls(TABLE, shared())), scenario)
+    (card,) = group.sent
+    assert (len(group.tables), bool(card.buttons)) == (1, True)
+
+
+def test_refused_table_leaves_the_card(play, add, texts):
     add()
     group = FakeChat(GROUP)
     group.table_error = BadRequest("unsupported tag")
@@ -740,20 +754,21 @@ def test_refused_table_leaves_the_card(play, add):
         await bot.on_message(written(group, ANNA, "le spese, e Eurospin 20"), CONTEXT)
 
     play(ScriptedModel(calls(TABLE, shared())), scenario)
-    (card,) = group.sent
-    assert card.buttons
+    line, card = group.sent
+    assert (line.text, bool(card.buttons)) == (texts.not_sent, True)
 
 
-def test_refused_table_without_an_answer_is_a_failure(play, add):
+def test_refused_table_does_not_stop_the_next_one(play, add, texts):
     add()
     chat = FakeChat(ANNA)
-    chat.table_error = BadRequest("unsupported tag")
+    chat.do_api_request = AsyncMock(side_effect=[BadRequest("unsupported tag"), None])
 
     async def scenario(bot):
-        with pytest.raises(BadRequest):
-            await bot.on_message(written(chat, ANNA, "le spese?"), CONTEXT)
+        await bot.on_message(written(chat, ANNA, "le spese?"), CONTEXT)
 
-    play(ScriptedModel(calls(TABLE), ""), scenario)
+    play(ScriptedModel(calls(TABLE, TABLE), ""), scenario)
+    assert chat.do_api_request.await_count == 2
+    assert chat.texts == [texts.not_sent]
 
 
 def test_file_of_an_earlier_message_is_not_an_answer(play, add):

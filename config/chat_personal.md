@@ -31,7 +31,7 @@ The proposal for 20 was cancelled, then "no, erano 25"
 "come sono andate le mie spese negli ultimi 3 mesi?"
 -> show_monthly_trend(scope="{sender}", months=3), then one short sentence with the average
 
-"fammi vedere le spese di supermercato di questo mese"
+"fammi vedere le nostre spese di supermercato di questo mese"
 -> show_expenses(scope="shared", category="Supermercato"), then one short sentence with the total
 
 "sono andato al cinema"

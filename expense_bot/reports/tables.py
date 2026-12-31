@@ -16,7 +16,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from expense_bot.config import REFERENCE, Settings, Texts
-from expense_bot.db import Expense, Named
+from expense_bot.db import Expense, Named, to_money
 from expense_bot.formatting import format_money, format_name, format_number
 
 SHOWN = 5  # expenses in sight. The others are in a section to open
@@ -211,7 +211,7 @@ def build_trend_table(
     summary = "Total of each month, the last one not finished: "
     summary += "; ".join(f"{month:%Y-%m} {total:.2f}" for month, total in totals.items())
     if finished:
-        average = sum((totals[month] for month in finished), Decimal(0)) / len(finished)
+        average = to_money(sum(totals[month] for month in finished) / Decimal(len(finished)))
         line = texts.table_average.format(amount=format_money(settings, average))
         html += f"<p>{escape(line)}</p>"
         summary += f". The finished months are {average:.2f} on average"

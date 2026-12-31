@@ -1,4 +1,5 @@
 import shutil
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -154,16 +155,28 @@ def test_show_tools_write_a_table(run, add, ctx, name, args, title):
     add()
     add(share_factor=Decimal(1))
     result = run(ctx, name, **args)
+    last = args.get("until", "2026-12-26")
     table = Path(result.artifact)
     assert title in table.read_text(encoding="utf-8")
-    assert result.content.startswith("The table is being sent. ")
+    period = "" if name == "show_monthly_trend" else f" from 2026-12-01 to {last}, both included"
+    assert result.content.startswith(f"The table{period} is being sent. ")
     assert "<" not in result.content
     shutil.rmtree(table.parent)
 
 
 def test_no_table_without_expenses(run):
     result = run(GROUP, "show_expenses", scope="shared")
-    assert (result.content, result.artifact) == ("No expenses match. No table was sent.", None)
+    assert (result.content, result.artifact) == (
+        "No expenses match from 2026-12-01 to 2026-12-26, both included. No table was sent.",
+        None,
+    )
+
+
+def test_trend_ends_on_the_day_of_the_message(run, add):
+    add(occurred_on=date(2025, 3, 5))
+    result = run(replace(GROUP, today=date(2025, 3, 9)), "show_monthly_trend", scope="shared")
+    assert "2025-03 20.00" in result.content
+    shutil.rmtree(Path(result.artifact).parent)
 
 
 @pytest.mark.parametrize(
@@ -172,6 +185,7 @@ def test_no_table_without_expenses(run):
         ("show_expenses", {"scope": "Carla"}, "Unknown scope. Use one of: shared, Anna, Bruno"),
         ("show_expenses", {"scope": "shared", "category": "Spesa"}, "Unknown category. Use one"),
         ("show_monthly_trend", {"scope": "shared", "months": 13}, "months must be from 2 to 12"),
+        ("show_monthly_trend", {"scope": "shared", "months": 1}, "months must be from 2 to 12"),
         ("show_category_totals", {"scope": "shared", "since": "2026-12-27"}, "The period starts"),
     ],
 )

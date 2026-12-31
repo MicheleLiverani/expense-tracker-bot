@@ -250,6 +250,7 @@ class Texts(BaseModel):
     partial: str
     missing_cards: str
     error: str
+    not_sent: str
     model_slow: str
     model_busy: str
     model_limit: str

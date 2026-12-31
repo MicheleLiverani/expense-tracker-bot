@@ -15,6 +15,7 @@ unknown_outcome: "⚠️ Non so se è stata salvata. Controlla le ultime spese e
 partial: "{card}\n\nQuesta scheda è a posto, ma non sono riuscito a completare la risposta."
 missing_cards: "{card}\n\nQuesta scheda è a posto, ma forse non ti ho mostrato tutte le altre. Decidi quelle che vedi, poi riscrivi ciò che manca."
 error: "Qualcosa è andato storto. Riprova tra poco."
+not_sent: "⚠️ Non sono riuscito a mandarti la tabella o il file."
 # When the model fails.
 model_slow: "⏳ Il modello non ha risposto in tempo. Riprova tra qualche minuto."
 model_busy: "🚦 Il modello è troppo occupato. Riprova tra qualche minuto."

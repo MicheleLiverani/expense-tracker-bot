@@ -147,7 +147,7 @@ class Bot:
             except ModelFailure:
                 # The model can fail after making a file, which answers the person anyway.
                 state = await self._agent.aget_state(build_thread(ctx.chat_id))
-                await _send_files(chat, _list_files(state.values["messages"]), has_more=True)
+                await _send_files(chat, _list_files(state.values["messages"]))
                 raise
         await self._send_answer(chat, ctx, output)
 
@@ -363,7 +363,8 @@ class Bot:
         # The model can say nothing, or make a call too broken to run. Do not stay silent.
         if is_answer and not (text or files):
             raise ModelFailure("empty", "no text and no valid call")
-        await _send_files(chat, files, bool(output.interrupts or text))
+        if not await _send_files(chat, files):
+            text = f"{text}\n\n{self._texts.not_sent}".strip()
         for part in batched(text, MessageLimit.MAX_TEXT_LENGTH):
             await chat.send_message("".join(part))
         # LangGraph gives them in no fixed order. Follow the one of the proposals.
@@ -435,27 +436,28 @@ def _list_files(messages: Sequence[AnyMessage]) -> list[Path]:
     return [Path(m.artifact) for m in messages[start:] if isinstance(m, ToolMessage) and m.artifact]
 
 
-async def _send_files(chat: Chat, files: Sequence[Path], has_more: bool) -> None:
+async def _send_files(chat: Chat, files: Sequence[Path]) -> bool:
     """Send tables and Excel files, and delete them, so they are never sent twice.
 
-    A refused table is a failure only when nothing else follows it.
+    A failure does not stop the others. Return False when there was one.
     """
     unsent = [file for file in files if file.exists()]
+    all_sent = True
     try:
         for path in unsent:
-            if path.suffix == ".html":
-                try:
+            try:
+                if path.suffix == ".html":
                     await _send_table(chat, path.read_text(encoding="utf-8"))
-                except TelegramError as error:
-                    if not has_more:
-                        raise
-                    logger.warning("A table was not sent: %s", error)
-                continue
-            with path.open("rb") as file:
-                await chat.send_document(file, filename=path.name)
+                else:
+                    with path.open("rb") as file:
+                        await chat.send_document(file, filename=path.name)
+            except TelegramError as error:
+                logger.warning("%s was not sent: %s", path.name, error)
+                all_sent = False
     finally:
         for path in unsent:
             shutil.rmtree(path.parent)
+    return all_sent
 
 
 async def _send_table(chat: Chat, html: str) -> None:
