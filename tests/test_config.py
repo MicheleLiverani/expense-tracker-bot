@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +102,10 @@ def test_blank_secret_is_refused(env, name, blank):
     "change",
     [
         {"TIMEZONE": "Mars/Base"},
+        {"WEEKLY_SUMMARY": "maybe"},
+        {"WEEKLY_SUMMARY_TIME": "9"},  # not nine seconds after midnight
+        {"MONTHLY_SUMMARY_TIME": "25:00"},
+        {"WEEKLY_SUMMARY_TIME": "09:00+05:00"},  # the timezone has its own variable
         {"MODEL": "openrouter:"},
         {"MODEL": "vendor/model:free"},  # a name of OpenRouter, without the provider
         {"HISTORY_MESSAGES": "0"},
@@ -128,6 +132,22 @@ def test_model_without_provider_is_explained(env):
         Settings.from_env(env | {"MODEL": "openrouter/free"})
     model = "openrouter:openrouter/free"
     assert Settings.from_env(env | {"MODEL": model}).model.name == model
+
+
+def test_summaries_are_on_unless_switched_off(env):
+    summaries = Settings.from_env(env).summaries
+    assert (summaries.weekly, summaries.weekly_time) == (True, time(9))
+    assert (summaries.monthly, summaries.monthly_time) == (True, time(9, 1))
+    switches = {"WEEKLY_SUMMARY": "false", "MONTHLY_SUMMARY": "off"}
+    times = {"WEEKLY_SUMMARY_TIME": "7:30", "MONTHLY_SUMMARY_TIME": "21:05"}
+    summaries = Settings.from_env(env | switches | times).summaries
+    assert (summaries.weekly, summaries.weekly_time) == (False, time(7, 30))
+    assert (summaries.monthly, summaries.monthly_time) == (False, time(21, 5))
+
+
+def test_wrong_time_is_explained(env):
+    with pytest.raises(SystemExit, match="WEEKLY_SUMMARY_TIME: .*such as 09:00"):
+        Settings.from_env(env | {"WEEKLY_SUMMARY_TIME": "9am"})
 
 
 @pytest.mark.parametrize("color", ["rosa", "##C6EFCE"])

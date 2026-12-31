@@ -11,6 +11,7 @@ from expense_bot.db import Subcategory, find_by_name
 from expense_bot.reports.tables import (
     build_category_table,
     build_expense_table,
+    build_summary_table,
     build_trend_table,
 )
 
@@ -188,3 +189,73 @@ def test_nothing_to_show(build, add):
     assert build(build_trend_table, None, LAST, 6) is None
     add(occurred_on=date(2026, 1, 1))
     assert build(build_trend_table, None, LAST, 6) is None
+
+
+MONDAY = date(2026, 12, 28)
+
+
+def test_week_of_the_shared_expenses(build, add):
+    add("15.00", "Affitto", occurred_on=date(2026, 12, 14), **HALF)
+    add("10.00", occurred_on=date(2026, 12, 20), **HALF)
+    add("20.00", occurred_on=date(2026, 12, 21), **HALF)
+    add("30.50", "Hobby", person=OTHER, occurred_on=date(2026, 12, 27), **HALF)
+    add("99.00", occurred_on=MONDAY, **HALF)
+    add("7.00", occurred_on=date(2026, 12, 22), **OF_ANNA)
+    text, html = build(build_summary_table, None, "week", MONDAY)
+    assert "<h3>Spese condivise, 21/12/2026 - 27/12/2026</h3>" in html
+    assert read_rows(html) == [
+        ["Categoria", "Totale", "Differenza"],
+        ["🎉 Tempo Libero e Svago", "30,50", "+30,50"],
+        ["🛒 Spesa e Alimentari", "20,00", "+10,00"],
+        ["🏠 Spese di Casa (Fisse)", "0,00", "-15,00"],
+        ["Totale", "50,50", "+25,50"],
+    ]
+    assert "<p>+25,50 EUR rispetto alla settimana prima</p>" in html
+    assert text == (
+        "Spese condivise, 21/12/2026 - 27/12/2026\n"
+        "Totale: 50,50 EUR\n"
+        "+25,50 EUR rispetto alla settimana prima"
+    )
+
+
+@pytest.mark.parametrize(("person", "total"), [("Anna", "7,00"), ("Bruno", "5,00")])
+def test_week_of_one_person(build, add, person, total):
+    day = {"occurred_on": date(2026, 12, 21)}
+    add("100.00", **HALF, **day)
+    add("7.00", **OF_ANNA, **day)
+    add("5.00", **OF_BRUNO, **day)
+    _, html = build(build_summary_table, person, "week", date(2027, 1, 3))  # a Sunday, not over yet
+    assert f"<h3>Spese personali di {person}, 21/12/2026 - 27/12/2026</h3>" in html
+    assert read_rows(html)[-1] == ["Totale", total]
+
+
+def test_week_without_expenses(build, add):
+    add("12.00", occurred_on=date(2026, 12, 14), **OF_ANNA)
+    text, html = build(build_summary_table, "Anna", "week", MONDAY)
+    assert "<h3>Spese personali di Anna, 21/12/2026 - 27/12/2026</h3>" in html
+    for shown in (text, html):
+        assert "Totale: 0,00 EUR" in shown
+        assert "-12,00 EUR rispetto alla settimana prima" in shown
+
+
+def test_month_of_the_shared_expenses(build, add):
+    add("99.00", occurred_on=date(2026, 12, 31), **HALF)
+    add("10.00", occurred_on=date(2027, 1, 1), **HALF)
+    add("20.00", occurred_on=date(2027, 1, 31), **HALF)
+    add("5.00", occurred_on=date(2027, 2, 1), **HALF)
+    add("28.00", occurred_on=date(2027, 2, 28), **HALF)
+    add("77.00", occurred_on=date(2027, 3, 1), **HALF)
+    text, html = build(build_summary_table, None, "month", date(2027, 3, 1))
+    assert "<h3>Spese condivise, febbraio 2027</h3>" in html
+    assert read_rows(html)[-1] == ["Totale", "33,00", "+3,00"]
+    assert "<p>+3,00 EUR rispetto al mese prima</p>" in html
+    assert text.endswith("+3,00 EUR rispetto al mese prima")
+
+
+def test_month_before_january_is_in_the_other_year(build, add):
+    add("4.00", occurred_on=date(2026, 11, 30), **OF_ANNA)
+    add("6.00", occurred_on=date(2026, 12, 1), **OF_ANNA)
+    text, _ = build(build_summary_table, "Anna", "month", date(2027, 1, 15))  # sent late
+    assert text == (
+        "Spese personali di Anna, dicembre 2026\nTotale: 6,00 EUR\n+2,00 EUR rispetto al mese prima"
+    )

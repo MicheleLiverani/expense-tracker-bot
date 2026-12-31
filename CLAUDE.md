@@ -77,6 +77,13 @@ table or a file, the rest of the answer is still sent, and a line says that some
 model fails after making a file, `on_message` still sends the file, but only for a `ModelFailure`. The
 balance has no table: `get_balance` answers in one sentence, and the Excel file of the group explains it.
 
+**Weekly and monthly summaries.** `plan_summaries` in `main.py` adds jobs for the group (shared expenses)
+and for each person (personal ones) to the `JobQueue` of python-telegram-bot, on Monday and on the 1st of
+the month. `SummarySettings` has their times, and can switch them off. They send `build_summary_table`,
+without the model. A short text takes its place if Telegram refuses it, and is what the model reads before
+the next message of that chat, as the answer to a request (`_summaries`). Jobs live in memory, so a summary
+due while the bot is off is skipped.
+
 **The model's SQL.** `query_expenses` runs model-written SQL through `agent/queries.py` on a read-only
 connection with row and time limits. The system prompt gets the schema from the SQLAlchemy tables, so
 a column change reaches the model by itself, but the explanations in `config/prompt.md` do not.

@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 from html import escape
+from typing import Literal
 
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -23,10 +24,18 @@ LISTED = 50  # expenses in all: Telegram allows 500 blocks in a message
 LONGEST_BAR = 12
 
 type Table = tuple[str, str]  # what the model reads, and the HTML that people see
+type Period = Literal["week", "month"]
 
 
 def build_category_table(
-    engine: Engine, settings: Settings, texts: Texts, owner: str | None, since: date, until: date
+    engine: Engine,
+    settings: Settings,
+    texts: Texts,
+    owner: str | None,
+    since: date,
+    until: date,
+    note: str = "",
+    previous: tuple[date, date] | None = None,
 ) -> Table | None:
     """Show the total of each category, and the part of each person when they are shared.
 
@@ -42,6 +51,11 @@ def build_category_table(
         Whose personal expenses to show. None shows the shared ones.
     since, until : date
         First and last day, both included.
+    note : str
+        A line to write under the table.
+    previous : tuple of date or None
+        First and last day of a period to compare with. The difference from it takes the
+        place of the parts.
 
     Returns
     -------
@@ -49,7 +63,11 @@ def build_category_table(
         None when there are no expenses.
     """
 
-    def add_up(expenses: Sequence[Expense]) -> list[str]:
+    def add_up(expenses: Sequence[Expense], earlier: Sequence[Expense]) -> list[str]:
+        if previous:
+            total = _sum(expenses)
+            change = _format_change(settings, total - _sum(earlier))
+            return [format_number(settings, total), change]
         parts = [[e.amount for e in expenses]]
         if owner is None:
             parts += [[e.share_reference for e in expenses], [e.share_other for e in expenses]]
@@ -60,11 +78,16 @@ def build_category_table(
         if not expenses:
             return None
         categories = _group(expenses, lambda expense: expense.subcategory.category)
+        earlier = _load_expenses(session, settings, owner, *previous) if previous else []
+        before = dict(_group(earlier, lambda expense: expense.subcategory.category))
+        # Without the categories of the other period only, the differences would not add up.
+        categories += [(name, []) for name in before if name not in dict(categories)]
         names = settings.people.names if owner is None else ()
+        columns = (texts.table_difference,) if previous else names
         rows = [
-            [texts.table_category, texts.table_total, *names],
-            *([name, *add_up(found)] for name, found in categories),
-            [texts.table_total, *add_up(expenses)],
+            [texts.table_category, texts.table_total, *columns],
+            *([name, *add_up(found, before.get(name, []))] for name, found in categories),
+            [texts.table_total, *add_up(expenses, earlier)],
         ]
         subcategories = _list_totals(settings, _group(expenses, lambda e: e.subcategory))
     period = _name_period(settings, texts, since, until)
@@ -72,11 +95,60 @@ def build_category_table(
     html = (
         f"<h3>{escape(f'{_name_owner(texts, owner)}, {period}')}</h3>"
         + _draw_table(rows, strong=(0, len(rows) - 1))
+        + (f"<p>{escape(note)}</p>" if note else "")
         + _draw_section(texts.table_subcategories, subcategories)
         + f"<footer>{escape(count)}</footer>"
     )
     totals = "; ".join(f"{name} {_sum(found):.2f}" for name, found in categories)
     return f"{_sum(expenses):.2f} {settings.locale.currency} in total. {totals}", html
+
+
+def build_summary_table(
+    engine: Engine,
+    settings: Settings,
+    texts: Texts,
+    owner: str | None,
+    period: Period,
+    today: date,
+) -> Table:
+    """Show the categories of the last complete week or month, and the change from the one before.
+
+    The shared ones show the change of each category too.
+
+    Parameters
+    ----------
+    engine : Engine
+        The expenses database.
+    settings : Settings
+        Gives the people, and the format of amounts and dates.
+    texts : Texts
+        Gives the labels.
+    owner : str or None
+        Whose personal expenses to show. None shows the shared ones.
+    period : Period
+        Which one to show. Weeks start on Monday.
+    today : date
+        Any day of the week or month after.
+
+    Returns
+    -------
+    Table
+        Also when there are no expenses. Its text can take the place of the table.
+    """
+    since, until = _find_last(period, today)
+    earlier = _find_last(period, since)
+    with Session(engine) as session:
+        total = _sum(_load_expenses(session, settings, owner, since, until))
+        before = _sum(_load_expenses(session, settings, owner, *earlier))
+    amount = f"{_format_change(settings, total - before)} {settings.locale.currency}"
+    template = texts.table_change_week if period == "week" else texts.table_change_month
+    change = template.format(amount=amount)
+    title = f"{_name_owner(texts, owner)}, {_name_period(settings, texts, since, until)}"
+    line = f"{texts.table_total}: {format_money(settings, total)}"
+    previous = earlier if owner is None else None
+    table = build_category_table(engine, settings, texts, owner, since, until, change, previous)
+    empty = f"<h3>{escape(title)}</h3><p>{escape(line)}</p><p>{escape(change)}</p>"
+    return f"{title}\n{line}\n{change}", table[1] if table else empty
 
 
 def build_trend_table(
@@ -211,6 +283,15 @@ def build_expense_table(
     return f"{len(expenses)} expenses, {total:.2f} {settings.locale.currency} in total", html
 
 
+def _find_last(period: Period, day: date) -> tuple[date, date]:
+    """Return the first and last day of the last week or month that ended before a day."""
+    if period == "week":
+        until = day - timedelta(days=day.isoweekday())
+        return until - timedelta(days=6), until
+    until = day - timedelta(days=day.day)
+    return until.replace(day=1), until
+
+
 def _load_expenses(
     session: Session, settings: Settings, owner: str | None, since: date, until: date
 ) -> Sequence[Expense]:
@@ -238,6 +319,10 @@ def _group(
 
 def _sum(expenses: Iterable[Expense]) -> Decimal:
     return sum((expense.amount for expense in expenses), Decimal(0))
+
+
+def _format_change(settings: Settings, change: Decimal) -> str:
+    return ("+" if change > 0 else "") + format_number(settings, change)
 
 
 def _name_owner(texts: Texts, owner: str | None) -> str:

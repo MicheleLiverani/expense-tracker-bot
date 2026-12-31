@@ -41,6 +41,7 @@ from expense_bot.agent.tools import ChatContext
 from expense_bot.chat.cards import render_card
 from expense_bot.config import Settings, Texts
 from expense_bot.db import PERSONAL, SHARED
+from expense_bot.reports.tables import Period, build_summary_table
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,8 @@ SAVE = "s"
 CANCEL = "c"
 RESEND_DELAYS = (5, 10)  # seconds to wait before each new attempt
 TYPING_SECONDS = 4  # Telegram hides "typing" after 5
+# Comes before a summary in the history, which must start with a message of a person.
+SUMMARY_REQUEST = "Send the last summary."
 
 
 def create_chat_context(
@@ -112,7 +115,9 @@ class Bot:
         self._card_messages: dict[str, Message] = {}  # open cards, to mark them when superseded
         # Decided cards, to repeat the outcome on a second tap. One that is still open may be saved.
         self._marks: dict[str, str] = {}
-        self._unanswered: dict[int, str] = {}  # what each chat read when a request failed
+        # What each chat read and the model has not seen yet.
+        self._unanswered: dict[int, str] = {}  # instead of an answer
+        self._summaries: dict[int, dict[Period, str]] = {}  # the last of each period
 
     async def on_message(self, update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
         """Cancel open cards, then answer a new message."""
@@ -134,6 +139,8 @@ class Bot:
             # Without what the person read, the model would not know why the last request failed.
             if told := self._unanswered.pop(ctx.chat_id, None):
                 messages.append(AIMessage(told))
+            for summary in self._summaries.pop(ctx.chat_id, {}).values():
+                messages += [HumanMessage(SUMMARY_REQUEST), AIMessage(summary)]
             messages.append(HumanMessage(content))
             try:
                 output = await run_agent(self._agent, self._settings, ctx, {"messages": messages})
@@ -215,6 +222,25 @@ class Bot:
         text = self._explain(context.error)
         self._unanswered[ctx.chat_id] = text
         await self._send_surely(chat, text, context)
+
+    async def send_summary(self, context: Any) -> None:
+        """Send the last week or month: personal expenses to a person, shared ones to the group."""
+        chat_id, (period, person) = context.job.chat_id, context.job.data
+        today = self._settings.locale.get_local_day(datetime.now(UTC))
+        text, html = build_summary_table(
+            self._engine, self._settings, self._texts, person, period, today
+        )
+        self._summaries.setdefault(chat_id, {})[period] = text
+        chat = Chat(chat_id, Chat.PRIVATE if person else Chat.GROUP)
+        chat.set_bot(context.bot)
+        try:
+            await _send_table(chat, html)
+        except TelegramError as error:
+            reader = f"{person or 'the group'} (chat {chat_id})"
+            logger.warning(
+                "The %s summary for %s was not sent as a table: %s", period, reader, error
+            )
+            await self._send_surely(chat, text, context)
 
     def _get_allowed_chat(self, update: Any) -> tuple[Chat, ChatContext] | None:
         """Return the chat and its context, or None if this person or chat is not allowed."""
@@ -449,9 +475,13 @@ async def _send_table(chat: Chat, html: str) -> None:
 
 async def _send_later(chat: Chat, text: str) -> None:
     """Send a text again after each delay, until it arrives."""
+    reason = ""
     for delay in RESEND_DELAYS:
         await asyncio.sleep(delay)
-        with suppress(TelegramError):
+        try:
             await chat.send_message(text)
+        except TelegramError as error:
+            reason = f"{type(error).__name__}: {error}"
+        else:
             return
-    logger.warning("Telegram not reachable: a message was not delivered")
+    logger.warning("A message to chat %s was not delivered: %s", chat.id, reason)
