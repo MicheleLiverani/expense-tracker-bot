@@ -18,7 +18,8 @@ data/
 
 # Tool workspaces
 .superpowers/
+.claude/worktrees/
 
-# Local design notes
+# Local notes
 docs/
 TODO.md
