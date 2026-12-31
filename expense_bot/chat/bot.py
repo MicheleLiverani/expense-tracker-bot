@@ -135,7 +135,13 @@ class Bot:
             if told := self._unanswered.pop(ctx.chat_id, None):
                 messages.append(AIMessage(told))
             messages.append(HumanMessage(content))
-            output = await run_agent(self._agent, self._settings, ctx, {"messages": messages})
+            try:
+                output = await run_agent(self._agent, self._settings, ctx, {"messages": messages})
+            except ModelFailure:
+                # The model can fail after making a file, which answers the person anyway.
+                state = await self._agent.aget_state(build_thread(ctx.chat_id))
+                await _send_files(chat, _list_files(state.values["messages"]))
+                raise
         await self._send_answer(chat, ctx, output)
 
     async def on_tap(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -325,27 +331,17 @@ class Bot:
             context.application.create_task(_send_later(chat, text))
 
     async def _send_answer(self, chat: Chat, ctx: ChatContext, output: GraphOutput) -> None:
-        """Send what the agent produced: files, reply and new cards."""
+        """Send what the agent produced: files, tables, reply and new cards."""
         messages = output.value["messages"]
         last = messages[-1]
         is_answer = isinstance(last, AIMessage) and not last.tool_calls
         text = last.text.strip() if is_answer else ""
-        start = max(i for i, message in enumerate(messages) if isinstance(message, HumanMessage))
-        files = [
-            Path(m.artifact) for m in messages[start:] if isinstance(m, ToolMessage) and m.artifact
-        ]
-        # Files are deleted once sent, so they are never sent twice.
-        reports = [file for file in files if file.exists()]
+        files = _list_files(messages)
         # The model can say nothing, or make a call too broken to run. Do not stay silent.
         if is_answer and not (text or files):
             raise ModelFailure("empty", "no text and no valid call")
-        try:
-            for report in reports:
-                with report.open("rb") as file:
-                    await chat.send_document(file, filename=report.name)
-        finally:
-            for report in reports:
-                shutil.rmtree(report.parent)
+        if not await _send_files(chat, files):
+            text = f"{text}\n\n{self._texts.not_sent}".strip()
         for part in batched(text, MessageLimit.MAX_TEXT_LENGTH):
             await chat.send_message("".join(part))
         # LangGraph gives them in no fixed order. Follow the one of the proposals.
@@ -409,6 +405,46 @@ def _add_mark(query: CallbackQuery, mark: str) -> str:
     """Return the text of the tapped card and its outcome. Telegram leaves out old cards."""
     text = getattr(query.message, "text", None)
     return f"{text}\n\n{mark}" if text else mark
+
+
+def _list_files(messages: Sequence[AnyMessage]) -> list[Path]:
+    """Return the files that the tools made after the last message of a person."""
+    start = max(i for i, message in enumerate(messages) if isinstance(message, HumanMessage))
+    return [Path(m.artifact) for m in messages[start:] if isinstance(m, ToolMessage) and m.artifact]
+
+
+async def _send_files(chat: Chat, files: Sequence[Path]) -> bool:
+    """Send tables and Excel files, and delete them, so they are never sent twice.
+
+    A failure does not stop the others. Return False when there was one.
+    """
+    unsent = [file for file in files if file.exists()]
+    all_sent = True
+    try:
+        for path in unsent:
+            try:
+                if path.suffix == ".html":
+                    await _send_table(chat, path.read_text(encoding="utf-8"))
+                else:
+                    with path.open("rb") as file:
+                        await chat.send_document(file, filename=path.name)
+            except TelegramError as error:
+                logger.warning("%s was not sent: %s", path.name, error)
+                all_sent = False
+    finally:
+        for path in unsent:
+            shutil.rmtree(path.parent)
+    return all_sent
+
+
+async def _send_table(chat: Chat, html: str) -> None:
+    """Send a table as a rich message."""
+    # Without skip_entity_detection, amounts and shops could turn into links.
+    message = {"html": html, "skip_entity_detection": True}
+    # The library has no method for rich messages yet.
+    await chat.get_bot().do_api_request(
+        "sendRichMessage", api_kwargs={"chat_id": chat.id, "rich_message": message}
+    )
 
 
 async def _send_later(chat: Chat, text: str) -> None:

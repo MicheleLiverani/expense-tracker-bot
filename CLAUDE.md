@@ -31,8 +31,8 @@ Compose runs three processes from one image: `expense_bot.db` (creates tables, s
 | `main.py` | Builds the parts and starts the bot |
 | `agent/` | The model, its middleware, its tools and its SQL |
 | `chat/` | What people see and do in Telegram: updates, messages and cards |
-| `reports/` | What our code computes without the model: Excel files |
-| `config.py`, `db.py` | Settings and tables |
+| `reports/` | What our code computes without the model: Excel files, tables |
+| `config.py`, `db.py`, `formatting.py` | Settings, tables, and how names and amounts are written. Every part uses them |
 
 **Path of a message.** `chat/bot.py` checks the sender and chat, and builds a `ChatContext` (chat,
 kind, sender, day). `run_agent` in `agent/agent.py` runs the LangChain agent and returns LangGraph's
@@ -69,6 +69,13 @@ model can correct; any other exception is logged and hidden from it.
 **Excel reports.** `reports/excel.py` has one report per kind of chat: `build_shared_report` (balance and
 paybacks, group) and `build_personal_report` (what the sender bears, whoever paid, private chat). They
 only choose rows and totals, and `_write_file` writes both.
+
+**Tables in the chat.** The `show_` tools send a rich message of Telegram, drawn by `reports/tables.py`.
+Like the Excel files, a table is a temporary file that is deleted once sent, so it is sent once and stays
+out of `conversations.db` and of LangSmith. The model reads only a short summary. If Telegram refuses a
+table or a file, the rest of the answer is still sent, and a line says that something is missing. If the
+model fails after making a file, `on_message` still sends the file, but only for a `ModelFailure`. The
+balance has no table: `get_balance` answers in one sentence, and the Excel file of the group explains it.
 
 **The model's SQL.** `query_expenses` runs model-written SQL through `agent/queries.py` on a read-only
 connection with row and time limits. The system prompt gets the schema from the SQLAlchemy tables, so

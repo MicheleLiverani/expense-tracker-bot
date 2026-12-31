@@ -7,6 +7,8 @@ expense. Nothing is saved until one of you taps **Salva**.
 - **Private chat:** your personal expenses. They never count in the balance or in the Excel file of
   the group. The Excel file you get here has everything you bear in a period: your personal
   expenses and your share of the shared ones, whoever paid.
+- **Tables:** ask for the spending by category, month by month, or one expense at a time. The
+  numbers come straight from the database, not from the model.
 - The Excel files include both the first and the last day you ask for.
 - Both of you can ask about everything, including each other's personal expenses.
 - To correct a proposal, write the correction. A saved expense can only be

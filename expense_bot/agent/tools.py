@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from functools import partial
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Annotated, Any
 
 from langchain.tools import ToolRuntime, tool
@@ -20,6 +21,7 @@ from expense_bot.db import (
     PERSONAL,
     PERSONAL_FACTOR,
     SHARED,
+    Category,
     Expense,
     Kind,
     Settlement,
@@ -29,10 +31,25 @@ from expense_bot.db import (
     to_money,
 )
 from expense_bot.reports.excel import build_personal_report, build_shared_report
+from expense_bot.reports.tables import (
+    Table,
+    build_category_table,
+    build_expense_table,
+    build_trend_table,
+)
 
+_READ_ANYWHERE = frozenset(
+    {
+        "get_balance",
+        "query_expenses",
+        "show_category_totals",
+        "show_expenses",
+        "show_monthly_trend",
+    }
+)
 READ_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
-    SHARED: frozenset({"get_balance", "query_expenses", "export_shared_report"}),
-    PERSONAL: frozenset({"get_balance", "query_expenses", "export_personal_report"}),
+    SHARED: _READ_ANYWHERE | {"export_shared_report"},
+    PERSONAL: _READ_ANYWHERE | {"export_personal_report"},
 }
 WRITE_TOOLS_BY_KIND: dict[Kind, frozenset[str]] = {
     SHARED: frozenset({"add_shared_expense", "add_settlement"}),
@@ -50,6 +67,9 @@ Since = Annotated[
     Day | None, Field(description="First day, included. Default: the 1st of the month of until")
 ]
 Until = Annotated[Day | None, Field(description="Last day, included. Default: today")]
+Scope = Annotated[
+    str, Field(description="'shared', or the name of a person for their personal expenses")
+]
 Description = Annotated[str, Field(max_length=200, description="Shop or short label")]
 
 
@@ -110,6 +130,20 @@ def _export_report(
     return f"The file from {first} to {last}, both included, is being sent.", str(path)
 
 
+def _send_table(
+    table: Table | None, period: tuple[date, date] | None = None
+) -> tuple[str, str | None]:
+    """Write a table to a file, and return what to tell the model and the file, if any."""
+    # The model may have left the days out, and would not know which ones the answer is about.
+    days = f" from {period[0]} to {period[1]}, both included" if period else ""
+    if table is None:
+        return f"No expenses match{days}. No table was sent.", None
+    summary, html = table
+    path = Path(mkdtemp()) / "table.html"
+    path.write_text(html, encoding="utf-8")
+    return f"The table{days} is being sent. {summary}", str(path)
+
+
 def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTool]:
     """Build the tools for every kind of chat.
 
@@ -122,13 +156,19 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
     settings : Settings
         Gives people, currency and limits.
     texts : Texts
-        Used by the Excel reports.
+        Used by the Excel reports and the tables.
 
     Returns
     -------
     list[BaseTool]
         Write tools first, then read tools.
     """
+
+    def get_owner(scope: str) -> str | None:
+        valid = [SHARED, *settings.people.names]
+        if scope not in valid:
+            raise InvalidCallError(f"Unknown scope. Use one of: {', '.join(valid)}")
+        return None if scope == SHARED else scope
 
     def save_expense(
         person: str,
@@ -235,6 +275,54 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         build = partial(build_personal_report, engine, settings, texts, runtime.context.person)
         return _export_report(build, runtime.context.today, since, until)
 
+    @tool(response_format="content_and_artifact")
+    def show_category_totals(
+        scope: Scope, runtime: ToolRuntime[ChatContext], since: Since = None, until: Until = None
+    ) -> tuple[str, str | None]:
+        """Send a table with the spending of a period, by category and subcategory."""
+        first, last = _choose_period(runtime.context.today, since, until)
+        owner = get_owner(scope)
+        table = build_category_table(engine, settings, texts, owner, first, last)
+        return _send_table(table, (first, last))
+
+    @tool(response_format="content_and_artifact")
+    def show_monthly_trend(
+        scope: Scope,
+        runtime: ToolRuntime[ChatContext],
+        months: Annotated[
+            int, Field(description="How many months, from 2 to 12, this one included")
+        ] = 6,
+    ) -> tuple[str, str | None]:
+        """Send a table with the spending of each of the last months, and their average."""
+        if not 2 <= months <= 12:
+            raise InvalidCallError("months must be from 2 to 12")
+        today = runtime.context.today
+        owner = get_owner(scope)
+        return _send_table(build_trend_table(engine, settings, texts, owner, today, months))
+
+    @tool(response_format="content_and_artifact")
+    def show_expenses(
+        scope: Scope,
+        runtime: ToolRuntime[ChatContext],
+        since: Since = None,
+        until: Until = None,
+        category: Annotated[
+            str | None, Field(description="Exact name of the only category or subcategory")
+        ] = None,
+    ) -> tuple[str, str | None]:
+        """Send a table with the expenses of a period one by one, and their total."""
+        first, last = _choose_period(runtime.context.today, since, until)
+        if category:
+            with Session(engine) as session:
+                valid = [
+                    n for t in (Category, Subcategory) for n in session.scalars(select(t.name))
+                ]
+            if category not in valid:
+                raise InvalidCallError(f"Unknown category. Use one of: {'; '.join(valid)}")
+        owner = get_owner(scope)
+        table = build_expense_table(engine, settings, texts, owner, first, last, category or None)
+        return _send_table(table, (first, last))
+
     return [
         add_shared_expense,
         add_settlement,
@@ -243,6 +331,9 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         query_expenses,
         export_shared_report,
         export_personal_report,
+        show_category_totals,
+        show_monthly_trend,
+        show_expenses,
     ]
 
 
