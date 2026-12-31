@@ -2,7 +2,6 @@ import asyncio
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import func, select
@@ -838,7 +837,15 @@ def start_summary(bot, chat, person="Anna", period="week"):
 
 
 def test_summary_goes_in_the_private_chat_and_in_the_history(play, monkeypatch):
+    class SundayNight(datetime):
+        """Already Monday in Rome."""
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 12, 27, 23, 30, tzinfo=UTC).astimezone(tz)
+
     chat = FakeChat(ANNA)
+    monkeypatch.setattr("expense_bot.chat.bot.datetime", SundayNight)
     monkeypatch.setattr(
         "expense_bot.chat.bot.build_summary_table",
         lambda *args: (f"{args[3]} {args[4]} {args[5]}", "<p>"),
@@ -852,8 +859,7 @@ def test_summary_goes_in_the_private_chat_and_in_the_history(play, monkeypatch):
 
     play(model, scenario)
     assert (chat.tables, chat.texts) == (["<p>"], ["uno", "due"])
-    text = f"Anna week {datetime.now(ZoneInfo('Europe/Rome')).date()}"
-    assert [m.content for m in model.seen[1][-2:]] == [text, "così tanto?"]
+    assert [m.content for m in model.seen[1][-2:]] == ["Anna week 2026-12-28", "così tanto?"]
 
 
 def test_shared_summary_goes_in_the_group_and_only_in_its_history(play):
@@ -940,19 +946,23 @@ def test_a_tap_does_not_hide_the_summary_from_the_model(play, button):
     assert "Spese personali di Anna" in model.seen[1][-2].content
 
 
-def test_log_says_why_a_message_was_not_delivered(play, no_wait, caplog):
+@pytest.mark.parametrize(
+    ("chat_id", "person", "name"), [(ANNA, "Anna", "Anna"), (GROUP, None, "the group")]
+)
+def test_log_says_who_missed_a_summary_and_why(play, no_wait, caplog, chat_id, person, name):
     """A bot cannot write first to a person who never opened its chat."""
-    chat = FakeChat(ANNA)
+    chat = FakeChat(chat_id)
     chat.table_error = Forbidden("bot can't initiate conversation with a user")
     chat.failures = [Forbidden("bot can't initiate conversation with a user")] * 10
 
     async def scenario(bot):
-        await start_summary(bot, chat)
+        await start_summary(bot, chat, person)
         await asyncio.sleep(0.05)
 
     play(ScriptedModel(), scenario)
     assert chat.texts == []
-    assert "not delivered: Forbidden: bot can't initiate conversation" in caplog.text
+    assert f"The week summary for {name} (chat {chat_id}) was not sent as a table" in caplog.text
+    assert f"to chat {chat_id} was not delivered: Forbidden: bot can't initiate" in caplog.text
 
 
 def test_summary_is_a_text_when_the_table_is_not_sent(play, no_wait):

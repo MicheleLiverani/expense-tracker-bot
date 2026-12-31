@@ -236,7 +236,10 @@ class Bot:
         try:
             await _send_table(chat, html)
         except TelegramError as error:
-            logger.warning("A table was not sent: %s", error)
+            reader = f"{person or 'the group'} (chat {chat_id})"
+            logger.warning(
+                "The %s summary for %s was not sent as a table: %s", period, reader, error
+            )
             await self._send_surely(chat, text, context)
 
     def _get_allowed_chat(self, update: Any) -> tuple[Chat, ChatContext] | None:
@@ -481,4 +484,4 @@ async def _send_later(chat: Chat, text: str) -> None:
             reason = f"{type(error).__name__}: {error}"
         else:
             return
-    logger.warning("A message was not delivered: %s", reason)
+    logger.warning("A message to chat %s was not delivered: %s", chat.id, reason)
