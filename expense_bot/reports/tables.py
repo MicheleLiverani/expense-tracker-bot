@@ -330,7 +330,7 @@ def _name_owner(texts: Texts, owner: str | None) -> str:
 
 
 def _name_expense(expense: Expense) -> str:
-    """Return the shop, or the subcategory when there is none."""
+    """Return the description, or the subcategory for old expenses that have none."""
     subcategory = expense.subcategory
     return f"{subcategory.emoji} {expense.description or subcategory.name}".strip()
 

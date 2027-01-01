@@ -75,6 +75,7 @@ def test_database_rounds_like_split_amount(session):
         "person": REFERENCE,
         "occurred_on": date(2026, 12, 26),
         "subcategory_id": subcategory.id,
+        "description": "Eurospin",
     }
     cents = [*range(1, 3001), 7500, 6500, 21500, 9_999_999_999]
     factors = [D(f) for f in ("0", "0.1255", "0.25", "0.333", "0.5", "0.6398", "0.645", "1")]
@@ -249,6 +250,14 @@ def test_factor_out_of_range_rejected(add, factor):
 def test_every_expense_column_is_mandatory(engine):
     columns = inspect(engine).get_columns("expenses")
     assert [column["name"] for column in columns if column["nullable"]] == []
+
+
+def test_expense_without_description_rejected(session):
+    subcategory = find_by_name(session, Subcategory, "Supermercato")
+    day = date(2026, 12, 26)
+    session.add(Expense(occurred_on=day, amount=D(1), person=REFERENCE, subcategory=subcategory))
+    with pytest.raises(IntegrityError, match="description"):
+        session.commit()
 
 
 def test_unknown_person_rejected(session, add):

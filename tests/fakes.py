@@ -20,7 +20,12 @@ GROUP = ChatContext(-100, "shared", "Anna", TODAY)
 ANNA = ChatContext(1, "personal", "Anna", TODAY)
 BRUNO = ChatContext(2, "personal", "Bruno", TODAY)
 CONTEXT = SimpleNamespace(application=SimpleNamespace(create_task=asyncio.create_task))
-PERSONAL_ARGS = {"amount": 20, "subcategory": "Hobby", "occurred_on": "2026-12-26"}
+PERSONAL_ARGS = {
+    "amount": 20,
+    "subcategory": "Hobby",
+    "occurred_on": "2026-12-26",
+    "description": "Libreria",
+}
 
 
 class ScriptedModel(BaseChatModel):

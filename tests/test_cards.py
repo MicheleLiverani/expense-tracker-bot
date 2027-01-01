@@ -33,11 +33,6 @@ def test_personal_card(render):
     )
 
 
-def test_card_without_description(render):
-    lines = render(ANNA, "add_personal_expense", **NEW | {"description": ""}).splitlines()
-    assert lines[1] == "🛒 Supermercato"
-
-
 def test_settlement_card(render):
     text = render(
         GROUP,

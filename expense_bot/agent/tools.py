@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 from langchain.tools import ToolRuntime, tool
 from langchain_core.tools import BaseTool
-from pydantic import Field, ValidationError
+from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
@@ -70,7 +70,11 @@ Until = Annotated[Day | None, Field(description="Last day, included. Default: to
 Scope = Annotated[
     str, Field(description="'shared', or the name of a person for their personal expenses")
 ]
-Description = Annotated[str, Field(max_length=200, description="Shop or short label")]
+Description = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    Field(description="Shop, or else what was paid for, in the words of the message"),
+]
 
 
 @dataclass(frozen=True)
@@ -199,7 +203,7 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         subcategory: Subcat,
         payer: Payer,
         occurred_on: Day,
-        description: Description = "",
+        description: Description,
     ) -> str:
         """Propose a new shared expense. A person approves it before it is saved."""
         return save_expense(payer, amount, subcategory, occurred_on, description)
@@ -209,8 +213,8 @@ def build_tools(engine: Engine, settings: Settings, texts: Texts) -> list[BaseTo
         amount: Amount,
         subcategory: Subcat,
         occurred_on: Day,
+        description: Description,
         runtime: ToolRuntime[ChatContext],
-        description: Description = "",
     ) -> str:
         """Propose a new personal expense of the sender. They approve it before it is saved."""
         person = runtime.context.person

@@ -80,7 +80,7 @@ class TableAdmin(ModelView):
     }
     form_args = {
         "person": {"choices": [REFERENCE, OTHER]},
-        "description": {"validators": [Optional()]},
+        "description": {"validators": [DataRequired()]},
         "amount": {"validators": [NumberRange(min=CENT)]},
         # Starts empty, so nobody saves the first one of the list by mistake.
         "subcategory": {"allow_blank": True, "validators": [DataRequired()]},

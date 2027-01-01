@@ -10,10 +10,10 @@
 -> add_personal_expense(amount=16.98, subcategory="Hobby", occurred_on="{today}", description="Libreria")
 
 "ieri dal parrucchiere, 35 euro"
--> add_personal_expense(amount=35, subcategory="Parrucchiere e Cosmetici", occurred_on="{yesterday}")
+-> add_personal_expense(amount=35, subcategory="Parrucchiere e Cosmetici", occurred_on="{yesterday}", description="Parrucchiere")
 
 "palestra 50 e pizza 12"
--> add_personal_expense(amount=50, subcategory="Palestra e Attività Fisica", occurred_on="{today}")
+-> add_personal_expense(amount=50, subcategory="Palestra e Attività Fisica", occurred_on="{today}", description="Palestra")
 -> add_personal_expense(amount=12, subcategory="Ristoranti e Bar", occurred_on="{today}", description="Pizza")
 
 The proposal for 20 was cancelled, then "no, erano 25"

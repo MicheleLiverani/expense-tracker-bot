@@ -22,7 +22,12 @@ from expense_bot.config import OTHER, REFERENCE
 from expense_bot.db import Expense, Settlement, Subcategory
 from tests.fakes import ANNA, BRUNO, GROUP
 
-NEW = {"amount": 20, "subcategory": "Supermercato", "occurred_on": "2026-12-26"}
+NEW = {
+    "amount": 20,
+    "subcategory": "Supermercato",
+    "occurred_on": "2026-12-26",
+    "description": "Eurospin",
+}
 SHARED = NEW | {"payer": "Bruno"}
 
 
@@ -105,7 +110,7 @@ def test_model_cannot_see_the_context(tools):
 
 
 def test_add_shared(run, rows):
-    result = run(GROUP, "add_shared_expense", **SHARED, description="Eurospin")
+    result = run(GROUP, "add_shared_expense", **SHARED)
     assert result.status == "success"
     (saved,) = rows()
     assert (saved.is_personal, saved.person) == (False, OTHER)
@@ -261,7 +266,7 @@ def test_check_cleans_arguments(check):
         "subcategory": "Supermercato",
         "payer": "Bruno",
         "occurred_on": "2026-12-26",
-        "description": "",
+        "description": "Eurospin",
     }
 
 
@@ -293,6 +298,16 @@ def test_check_lists_people(check):
 def test_check_names_the_bad_field(check, bad, message):
     with pytest.raises(InvalidCallError, match=message):
         check(GROUP, "add_shared_expense", **SHARED | bad)
+
+
+@pytest.mark.parametrize("missing", [{}, {"description": ""}, {"description": " \n "}])
+@pytest.mark.parametrize(
+    ("ctx", "name"), [(GROUP, "add_shared_expense"), (ANNA, "add_personal_expense")]
+)
+def test_check_requires_description(check, ctx, name, missing):
+    args = {key: value for key, value in SHARED.items() if key != "description"}
+    with pytest.raises(InvalidCallError, match="description"):
+        check(ctx, name, **args | missing)
 
 
 def test_check_requires_date(check):
