@@ -169,6 +169,15 @@ def test_invalid_expense_refused(logged_in, engine, form, bad):
     assert expenses(engine) == []
 
 
+def test_editing_an_old_expense_requires_a_description(logged_in, engine, form, add):
+    url = f"/admin/expense/edit/{add(description='')}"
+    response = logged_in.post(url, data=form | {"amount": "30.00", "description": ""})
+    assert response.status_code == 400
+    assert expenses(engine) == [("20.00", "12.80", "")]
+    logged_in.post(url, data=form | {"amount": "30.00"})
+    assert expenses(engine) == [("30.00", "19.19", "Eurospin")]
+
+
 def test_can_delete_expense(logged_in, engine, add):
     logged_in.delete(f"/admin/expense/delete?pks={add()}")
     assert expenses(engine) == []

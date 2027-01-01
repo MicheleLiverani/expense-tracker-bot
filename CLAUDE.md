@@ -98,6 +98,8 @@ a column change reaches the model by itself, but the explanations in `config/pro
 - There is no "personal" column: an expense is personal when its payer bears all of it (factor 1 for
   `reference`, 0 for `other`). This rule is in `Expense.is_personal` and, for the model, in
   `config/prompt.md`.
+- Every new expense needs a description: the tools and the admin page refuse a blank one. Older expenses
+  can have an empty one, so what shows them must still handle it.
 - Shares are SQLite computed columns. `SHARE_REFERENCE` (SQL) and `split_amount` (Python, used by
   the cards) must round the same way.
 - The bot only adds. Correcting or deleting a saved expense happens on the admin page.

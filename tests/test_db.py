@@ -252,6 +252,14 @@ def test_every_expense_column_is_mandatory(engine):
     assert [column["name"] for column in columns if column["nullable"]] == []
 
 
+def test_expense_without_description_rejected(session):
+    subcategory = find_by_name(session, Subcategory, "Supermercato")
+    day = date(2026, 12, 26)
+    session.add(Expense(occurred_on=day, amount=D(1), person=REFERENCE, subcategory=subcategory))
+    with pytest.raises(IntegrityError, match="description"):
+        session.commit()
+
+
 def test_unknown_person_rejected(session, add):
     with pytest.raises(IntegrityError):
         add(person="Anna")
