@@ -53,7 +53,7 @@ def render_card(
             return f"{texts.settlement}\n{line}\n{price} · {day}"
 
         subcategory = find_by_name(session, Subcategory, args["subcategory"])
-        what = " · ".join(filter(None, [format_name(subcategory), args["description"]]))
+        what = f"{format_name(subcategory)} · {args['description']}"
         if ctx.kind == PERSONAL:
             return f"{texts.personal}\n{what}\n{price} · {day}"
 

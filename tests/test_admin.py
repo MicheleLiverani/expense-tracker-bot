@@ -43,7 +43,7 @@ def form(engine):
         sub = find_by_name(session, Subcategory, "Supermercato")
         return {
             "occurred_on": "2026-12-26",
-            "description": "",
+            "description": "Eurospin",
             "amount": "20.00",
             "person": REFERENCE,
             "subcategory": str(sub.id),
@@ -96,7 +96,7 @@ def test_create_expense_computes_shares(logged_in, engine, form):
     assert 'name="share_reference"' not in page
     response = logged_in.post("/admin/expense/create", data=form, follow_redirects=False)
     assert response.is_redirect, response.text
-    assert expenses(engine) == [("20.00", "12.80", "")]
+    assert expenses(engine) == [("20.00", "12.80", "Eurospin")]
 
 
 def test_edit_expense_recomputes(logged_in, engine, form, add):
@@ -112,7 +112,7 @@ PERSONAL = {"is_personal": "y"}
 @pytest.mark.parametrize(("person", "share"), [(REFERENCE, "20.00"), (OTHER, "0.00")])
 def test_ticked_box_creates_a_personal_expense(logged_in, engine, form, person, share):
     logged_in.post("/admin/expense/create", data=form | PERSONAL | {"person": person})
-    assert expenses(engine) == [("20.00", share, "")]
+    assert expenses(engine) == [("20.00", share, "Eurospin")]
     assert balance(engine) == 0
 
 
@@ -128,15 +128,15 @@ def test_box_shows_whether_the_expense_is_personal(logged_in, add, personal):
 def test_box_changes_an_expense_both_ways(logged_in, engine, form, add):
     url = f"/admin/expense/edit/{add()}"
     logged_in.post(url, data=form | PERSONAL)
-    assert expenses(engine) == [("20.00", "20.00", "")]
+    assert expenses(engine) == [("20.00", "20.00", "Eurospin")]
     logged_in.post(url, data=form)
-    assert expenses(engine) == [("20.00", "12.80", "")]
+    assert expenses(engine) == [("20.00", "12.80", "Eurospin")]
 
 
 def test_changing_the_payer_keeps_personal(logged_in, engine, form, add):
     url = f"/admin/expense/edit/{add(share_factor=Decimal(1))}"
     logged_in.post(url, data=form | PERSONAL | {"person": OTHER})
-    assert expenses(engine) == [("20.00", "0.00", "")]
+    assert expenses(engine) == [("20.00", "0.00", "Eurospin")]
     assert balance(engine) == 0
 
 
@@ -161,7 +161,9 @@ def test_category_factor_is_mandatory(logged_in, engine):
         assert not session.scalars(select(Category).filter_by(name="Animali")).all()
 
 
-@pytest.mark.parametrize("bad", [{"amount": "0"}, {"person": "Anna"}])
+@pytest.mark.parametrize(
+    "bad", [{"amount": "0"}, {"person": "Anna"}, {"description": ""}, {"description": " "}]
+)
 def test_invalid_expense_refused(logged_in, engine, form, bad):
     logged_in.post("/admin/expense/create", data=form | bad)
     assert expenses(engine) == []

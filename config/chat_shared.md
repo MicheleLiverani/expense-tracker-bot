@@ -11,10 +11,10 @@
 -> add_shared_expense(amount=16.98, subcategory="Supermercato", payer="{reference_person}", occurred_on="{today}", description="Eurospin")
 
 "{reference_person}: ieri {other_person} ha pagato la luce, 84 euro"
--> add_shared_expense(amount=84, subcategory="Bolletta Luce", payer="{other_person}", occurred_on="{yesterday}")
+-> add_shared_expense(amount=84, subcategory="Bolletta Luce", payer="{other_person}", occurred_on="{yesterday}", description="Luce")
 
 "{reference_person}: benzina 50 e pizza 32"
--> add_shared_expense(amount=50, subcategory="Carburante", payer="{reference_person}", occurred_on="{today}")
+-> add_shared_expense(amount=50, subcategory="Carburante", payer="{reference_person}", occurred_on="{today}", description="Benzina")
 -> add_shared_expense(amount=32, subcategory="Ristoranti e Bar", payer="{reference_person}", occurred_on="{today}", description="Pizza")
 
 The proposal for 20 was cancelled, then "{reference_person}: no, erano 25"

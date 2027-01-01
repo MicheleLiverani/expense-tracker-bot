@@ -75,6 +75,7 @@ def test_database_rounds_like_split_amount(session):
         "person": REFERENCE,
         "occurred_on": date(2026, 12, 26),
         "subcategory_id": subcategory.id,
+        "description": "Eurospin",
     }
     cents = [*range(1, 3001), 7500, 6500, 21500, 9_999_999_999]
     factors = [D(f) for f in ("0", "0.1255", "0.25", "0.333", "0.5", "0.6398", "0.645", "1")]

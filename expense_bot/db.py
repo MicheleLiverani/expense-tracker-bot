@@ -122,7 +122,7 @@ class Expense(Entry, Base):
 
     __tablename__ = "expenses"
 
-    description: Mapped[str] = mapped_column(String(200), default="")
+    description: Mapped[str] = mapped_column(String(200))
     subcategory_id: Mapped[int] = mapped_column(ForeignKey("subcategories.id"))
     subcategory: Mapped[Subcategory] = relationship(back_populates="expenses")
     share_factor: Mapped[Decimal] = mapped_column(FACTOR)
