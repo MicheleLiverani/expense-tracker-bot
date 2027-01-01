@@ -1,0 +1,22 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            // Stop the bot container first: Telegram allows one process per bot token.
+            // docker compose --env-file .env.development stop bot
+            "name": "Bot (development)",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "expense_bot.main",
+            "python": "${workspaceFolder}/.venv/bin/python",
+            "cwd": "${workspaceFolder}",
+            "envFile": "${workspaceFolder}/.env.development",
+            // Compose sets these two for the containers. They win over the env file.
+            "env": {
+                "DATA_DIR": "${userHome}/expense-data/dev",
+                "CONFIG_DIR": "${workspaceFolder}/config"
+            },
+            "console": "integratedTerminal"
+        }
+    ]
+}
